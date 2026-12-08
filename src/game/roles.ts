@@ -88,6 +88,10 @@ export function canBanPlayers(role: Role): boolean {
   return hasMinRole(role, 'moderator');
 }
 
+export function canModerate(role: Role): boolean {
+  return hasMinRole(role, 'moderator');
+}
+
 export function canBypassWorldLock(role: Role): boolean {
   return hasMinRole(role, 'admin');
 }

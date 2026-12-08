@@ -136,10 +136,18 @@ export default function App() {
   const [vaultToken, setVaultToken] = useState<string | null>(null);
   const [vaultAccount, setVaultAccount] = useState<VaultAccountSummary | null>(null);
 
+  const [customNick, setCustomNick] = useState<string | null>(null);
+  const [broadcastBanner, setBroadcastBanner] = useState<{
+    scope: 'sb' | 'mod' | 'server';
+    sender: string;
+    text: string;
+  } | null>(null);
+  const broadcastTimerRef = useRef<number | null>(null);
+
   // Effective identity merges Firebase + Server Vault safely using highest verified role
   const actorId = firebaseUser?.uid ?? vaultAccount?.id ?? 'guest_local';
   const playerName =
-    vaultAccount?.displayName ?? cloudDisplayName ?? 'GuestBuilder';
+    customNick ?? vaultAccount?.displayName ?? cloudDisplayName ?? 'GuestBuilder';
   const effectiveRole: Role = useMemo(() => {
     const vRole = vaultAccount?.role ?? 'player';
     const cRole = firebaseUser ? cloudRole : 'player';
@@ -450,10 +458,49 @@ export default function App() {
           soundEngine.play('command');
           return;
         }
-        if (fgId === 50 || fgId === 92) {
+        if (fgId === 50 || fgId === 92 || fgId === 144) {
           setChatOpen(false);
           setInventoryInitialTab('shop');
           setActiveModal('inventory');
+          soundEngine.play('command');
+          return;
+        }
+        if (fgId === 155) {
+          setChatOpen(false);
+          setInventoryInitialTab('avatar');
+          setActiveModal('inventory');
+          soundEngine.play('command');
+          return;
+        }
+        if (fgId === 149 && eng && w) {
+          const st = eng.inspectWorldStats();
+          pushChat(
+            `[Growscan 9000] ${w.name}: ${st.solidBlocks} blok · ${st.trees} pohon · ${st.doors} pintu · ${st.locks} lock · ${st.drops} floating drop (RLE ${st.rleBytes}B/${st.rawBytes}B).`,
+            'success'
+          );
+          soundEngine.play('command');
+          return;
+        }
+        if (fgId === 150) {
+          const roll = Math.floor(Math.random() * 6) + 1;
+          pushChat(`🎲 ${playerNameRef.current} melempar Dice Block → ${roll}!`, 'system');
+          soundEngine.play('gem');
+          return;
+        }
+        if (fgId === 151) {
+          const spin = Math.floor(Math.random() * 37);
+          pushChat(`🎡 ${playerNameRef.current} memutar Roulette Wheel → ${spin}!`, 'system');
+          soundEngine.play('gem');
+          return;
+        }
+        if (fgId === 152) {
+          const notes = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+          pushChat(`♪ Piano Note Block memainkan nada ${notes[(tx + ty) % notes.length]}!`, 'system');
+          soundEngine.play('gem');
+          return;
+        }
+        if (fgId === 154 && w) {
+          pushChat(`💓 Heart Monitor: Pemilik ${w.ownerName} · Status: ONLINE · World ${w.name}.`, 'success');
           soundEngine.play('command');
           return;
         }
@@ -848,13 +895,79 @@ export default function App() {
     []
   );
 
+  const handleTouchChange = useCallback(
+    (patch: { left?: boolean; right?: boolean; jump?: boolean; down?: boolean; action?: boolean }) => {
+      engineRef.current?.setTouchInput(patch);
+    },
+    []
+  );
+
+  const showBroadcastBanner = useCallback(
+    (scope: 'sb' | 'mod' | 'server', sender: string, text: string) => {
+      setBroadcastBanner({ scope, sender, text });
+      if (broadcastTimerRef.current !== null) {
+        window.clearTimeout(broadcastTimerRef.current);
+      }
+      broadcastTimerRef.current = window.setTimeout(() => {
+        setBroadcastBanner(null);
+        broadcastTimerRef.current = null;
+      }, 5500);
+    },
+    []
+  );
+
+  const handleDropItem = useCallback(
+    (blockId: number, amount: number) => {
+      const def = getBlock(blockId);
+      const { slots, removed } = removeFromBackpack(backpackRef.current, blockId, amount);
+      if (removed <= 0) {
+        pushChat(`Item ${def?.name ?? `#${blockId}`} tidak ada di backpack.`, 'warning');
+        return;
+      }
+      setBackpack(slots);
+      if (selectedBlockId === blockId && getItemCount(slots, blockId) === 0) {
+        setToolMode('fist');
+        setSelectedBlockId(null);
+      }
+      engineRef.current?.dropItemFromPlayer(blockId, removed);
+      schedulePlayerCloudSave();
+    },
+    [pushChat, schedulePlayerCloudSave, selectedBlockId]
+  );
+
+  const handleTrashItem = useCallback(
+    (blockId: number, amount: number) => {
+      const def = getBlock(blockId);
+      const { slots, removed } = removeFromBackpack(backpackRef.current, blockId, amount);
+      if (removed <= 0) {
+        pushChat(`Item ${def?.name ?? `#${blockId}`} tidak ada di backpack.`, 'warning');
+        return;
+      }
+      setBackpack(slots);
+      if (selectedBlockId === blockId && getItemCount(slots, blockId) === 0) {
+        setToolMode('fist');
+        setSelectedBlockId(null);
+      }
+      soundEngine.play('break');
+      pushChat(`Dibuang: ${removed}x ${def?.name ?? blockId}.`, 'system');
+      schedulePlayerCloudSave();
+    },
+    [pushChat, schedulePlayerCloudSave, selectedBlockId]
+  );
+
   const handleSubmitChat = useCallback(
     async (raw: string) => {
       const text = raw.trim();
       if (!text) return;
 
       if (!text.startsWith('/')) {
+        if (engineRef.current?.getModFlags().muted) {
+          pushChat('Mulutmu sedang ditutup Duct Tape (/mute). Gunakan /unmute atau /heal (staff).', 'warning');
+          soundEngine.play('error');
+          return;
+        }
         pushChat(text, 'chat', playerName, effectiveRole);
+        engineRef.current?.showSpeechBubble(text);
         soundEngine.play('place');
         return;
       }
@@ -991,6 +1104,160 @@ export default function App() {
           }
           break;
         }
+        case 'ipban': {
+          if (!vaultToken) {
+            pushChat('Login akun Vault terlebih dahulu untuk IP ban/unban di server.', 'warning');
+            break;
+          }
+          try {
+            const res = await fetch('/api/security/ip-ban', {
+              method: eff.banned ? 'POST' : 'DELETE',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${vaultToken}`,
+              },
+              body: JSON.stringify(
+                eff.banned ? { ip: eff.ip, reason: `IP ban via command oleh ${playerName}` } : { ip: eff.ip }
+              ),
+            });
+            const data = await res.json();
+            pushChat(
+              res.ok
+                ? `IP ${eff.ip} ${eff.banned ? 'berhasil diblokir permanen' : 'dibuka blokirnya'}.`
+                : data.error || 'Gagal memperbarui status IP ban.',
+              res.ok ? 'success' : 'error'
+            );
+          } catch {
+            pushChat('Gagal menghubungi API /api/security/ip-ban.', 'error');
+          }
+          break;
+        }
+        case 'give_bundle':
+          setBackpack((prev) => {
+            let next = prev;
+            for (const item of eff.items) {
+              next = addToBackpack(next, item.blockId, item.amount).slots;
+            }
+            return next;
+          });
+          soundEngine.play('gem');
+          schedulePlayerCloudSave();
+          break;
+        case 'drop_item':
+          handleDropItem(eff.blockId, eff.amount);
+          break;
+        case 'trash_item':
+          handleTrashItem(eff.blockId, eff.amount);
+          break;
+        case 'emote':
+          engine?.triggerEmote(eff.emote, eff.speech);
+          break;
+        case 'broadcast':
+          showBroadcastBanner(eff.scope, playerName, eff.text);
+          soundEngine.play('lock');
+          break;
+        case 'toggle_mod_flag': {
+          const active = engine?.toggleModFlag(eff.flag) ?? false;
+          pushChat(
+            `Mode /${eff.flag} sekarang ${active ? 'AKTIF' : 'NONAKTIF'}.`,
+            active ? 'success' : 'system'
+          );
+          break;
+        }
+        case 'set_speed':
+          engine?.setSpeedMultiplier(eff.multiplier);
+          break;
+        case 'grow_all': {
+          const grown = engine?.growAllTrees() ?? 0;
+          pushChat(
+            grown > 0
+              ? `${grown} pohon di ${world?.name ?? hud.worldName} sekarang matang siap panen!`
+              : 'Tidak ada pohon yang ditanam di world ini.',
+            grown > 0 ? 'success' : 'warning'
+          );
+          break;
+        }
+        case 'clear_drops': {
+          const removed = engine?.clearAllDrops() ?? 0;
+          pushChat(`${removed} floating drop dibersihkan.`, 'success');
+          break;
+        }
+        case 'clear_chat':
+          setChatMessages([
+            {
+              id: `cc_${Date.now()}`,
+              sender: 'SYSTEM',
+              text: 'Layar chat dibersihkan. Ketik /help atau /emotes.',
+              kind: 'system',
+              timestamp: Date.now(),
+            },
+          ]);
+          break;
+        case 'fill_bg': {
+          const n = engine?.fillBackgroundUpper(eff.blockId) ?? 0;
+          pushChat(`Mengisi ${n} tile dinding atas dengan ${eff.blockName}.`, 'success');
+          break;
+        }
+        case 'setspawn': {
+          const pos = engine?.setSpawnAtPlayer();
+          if (pos) {
+            pushChat(`Spawn baru ditetapkan di (${pos.tx}, ${pos.ty}).`, 'success');
+          }
+          break;
+        }
+        case 'unlockall': {
+          const unlocked = engine?.unlockAllLocks() ?? 0;
+          pushChat(`World dibuka & ${unlocked} proteksi area lock dilepas.`, 'warning');
+          soundEngine.play('lock');
+          break;
+        }
+        case 'nuke_world':
+          engine?.setWorldLock(true, actorId, playerName);
+          engine?.respawnPlayer();
+          showBroadcastBanner('mod', playerName, `World ${world?.name ?? hud.worldName} di-NUKE darurat!`);
+          soundEngine.play('lock');
+          break;
+        case 'inspect_world': {
+          const st = engine?.inspectWorldStats();
+          if (st) {
+            pushChat(
+              `[Growscan] Blok: ${st.solidBlocks} · Pohon: ${st.trees} · Pintu: ${st.doors} · Lock: ${st.locks} · Drop: ${st.drops} · RLE ${st.rleBytes}B/${st.rawBytes}B.`,
+              'success'
+            );
+          }
+          break;
+        }
+        case 'heal':
+          engine?.healPlayer();
+          break;
+        case 'nick':
+          setCustomNick(eff.displayName);
+          break;
+        case 'mod_action': {
+          const selfMatch =
+            eff.target.toLowerCase() === playerName.toLowerCase() ||
+            eff.target.toLowerCase() === 'me' ||
+            eff.target.toLowerCase() === 'self' ||
+            eff.target.toLowerCase() === (vaultAccount?.username?.toLowerCase() ?? '');
+          if (eff.action === 'mute' && selfMatch) {
+            engine?.setModFlags({ muted: true });
+          } else if (eff.action === 'unmute' && selfMatch) {
+            engine?.setModFlags({ muted: false });
+          } else if (eff.action === 'freeze' && selfMatch) {
+            engine?.setModFlags({ frozen: true });
+          } else if (eff.action === 'unfreeze' && selfMatch) {
+            engine?.setModFlags({ frozen: false });
+          } else if (eff.action === 'curse' && selfMatch) {
+            engine?.setModFlags({ cursed: true });
+          } else if (eff.action === 'uncurse' && selfMatch) {
+            engine?.setModFlags({ cursed: false });
+          } else if (eff.action === 'kick' && selfMatch) {
+            engine?.respawnPlayer();
+          } else if (eff.action === 'warn') {
+            showBroadcastBanner('mod', playerName, `WARN ${eff.target}: ${eff.reason ?? ''}`);
+          }
+          break;
+        }
         case 'none':
           break;
       }
@@ -1000,16 +1267,20 @@ export default function App() {
       effectiveRole,
       gems,
       handleConvertLock,
+      handleDropItem,
       handleExportBackup,
       handleManualSave,
       handleOpenUiModal,
       handleRevokeAllSessions,
+      handleTrashItem,
       handleVisitWorld,
       hud.worldName,
       playerName,
       pushChat,
       recordAudit,
       schedulePlayerCloudSave,
+      showBroadcastBanner,
+      vaultAccount?.username,
       vaultToken,
     ]
   );
@@ -1204,32 +1475,6 @@ export default function App() {
     schedulePlayerCloudSave();
   };
 
-  const handleDropItem = (blockId: number, amount: number) => {
-    const { slots, removed } = removeFromBackpack(backpack, blockId, amount);
-    if (removed <= 0) return;
-    setBackpack(slots);
-    if (selectedBlockId === blockId && getItemCount(slots, blockId) === 0) {
-      setToolMode('fist');
-      setSelectedBlockId(null);
-    }
-    engineRef.current?.dropItemFromPlayer(blockId, removed);
-    schedulePlayerCloudSave();
-  };
-
-  const handleTrashItem = (blockId: number, amount: number) => {
-    const def = getBlock(blockId);
-    const { slots, removed } = removeFromBackpack(backpack, blockId, amount);
-    if (removed <= 0) return;
-    setBackpack(slots);
-    if (selectedBlockId === blockId && getItemCount(slots, blockId) === 0) {
-      setToolMode('fist');
-      setSelectedBlockId(null);
-    }
-    soundEngine.play('break');
-    pushChat(`Dibuang: ${removed}x ${def?.name ?? blockId}.`, 'system');
-    schedulePlayerCloudSave();
-  };
-
   const handleGoogleSignIn = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
@@ -1306,7 +1551,8 @@ export default function App() {
           showMinimap={showMinimap}
           onToggleMinimap={() => setShowMinimap((v) => !v)}
           onRenderMinimap={handleRenderMinimap}
-          onTouchChange={(patch) => engineRef.current?.setTouchInput(patch)}
+          onTouchChange={handleTouchChange}
+          broadcastBanner={broadcastBanner}
         />
       )}
 

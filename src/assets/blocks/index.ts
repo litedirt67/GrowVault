@@ -63,7 +63,7 @@ export const BLOCK_FOLDERS: readonly BlockFolderManifest[] = [
   },
 ];
 
-/** All 122 placeable foreground/background blocks */
+/** All 150 placeable foreground/background blocks */
 export const ALL_BLOCKS: readonly BlockDefinition[] = BLOCK_FOLDERS.flatMap((f) => f.blocks);
 
 export function canBlockHaveSeed(block: BlockDefinition): boolean {
@@ -95,7 +95,7 @@ export const ALL_SEEDS: readonly BlockDefinition[] = ALL_BLOCKS.filter(canBlockH
   })
 );
 
-/** Combined O(1) registry: all blocks + all paired seeds (232 unique items!) */
+/** Combined O(1) registry: all blocks + all paired seeds (288 unique items!) */
 export const ALL_ITEMS: readonly BlockDefinition[] = [...ALL_BLOCKS, ...ALL_SEEDS];
 
 export function isSeedId(id: number): boolean {
@@ -186,6 +186,14 @@ export const SPLICE_RECIPES: readonly SpliceRecipe[] = [
   { id: 'vending_craft', inputA: 15, countA: 3, inputB: 19, countB: 1, outputId: 50, outputCount: 1, label: 'Vending Machine' },
   { id: 'weather_craft', inputA: 15, countA: 2, inputB: 35, countB: 2, outputId: 56, outputCount: 1, label: 'Weather Machine' },
   { id: 'rainbow_craft', inputA: 13, countA: 2, inputB: 103, countB: 2, outputId: 115, outputCount: 1, label: 'Rainbow Block' },
+  { id: 'dice_craft', inputA: 12, countA: 2, inputB: 15, countB: 1, outputId: 150, outputCount: 1, label: 'Dice Block' },
+  { id: 'roulette_craft', inputA: 150, countA: 1, inputB: 100, countB: 2, outputId: 151, outputCount: 1, label: 'Roulette Wheel' },
+  { id: 'science_craft', inputA: 13, countA: 3, inputB: 80, countB: 2, outputId: 142, outputCount: 1, label: 'Science Station' },
+  { id: 'donation_craft', inputA: 10, countA: 3, inputB: 100, countB: 1, outputId: 144, outputCount: 1, label: 'Donation Box' },
+  { id: 'piano_craft', inputA: 10, countA: 2, inputB: 82, countB: 1, outputId: 152, outputCount: 2, label: 'Piano Note Block' },
+  { id: 'dragon_fruit_craft', inputA: 77, countA: 2, inputB: 108, countB: 2, outputId: 156, outputCount: 2, label: 'Dragon Fruit Block' },
+  { id: 'sakura_craft', inputA: 31, countA: 2, inputB: 110, countB: 2, outputId: 159, outputCount: 2, label: 'Sakura Leaves' },
+  { id: 'magplant_craft', inputA: 76, countA: 4, inputB: 142, countB: 2, outputId: 146, outputCount: 1, label: 'Magplant 5000' },
   { id: 'wl_to_dl', inputA: 23, countA: 100, inputB: 35, countB: 1, outputId: 24, outputCount: 1, label: 'Diamond Lock' },
   { id: 'dl_to_bgl', inputA: 24, countA: 100, inputB: 35, countB: 2, outputId: 55, outputCount: 1, label: 'Blue Gem Lock' },
 ];

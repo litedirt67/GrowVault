@@ -9,13 +9,14 @@ import {
 import { getBlockSprite, prebakeBlockAtlas } from '../assets/sprites/blockSpriteCache';
 import { soundEngine } from '../assets/audio/soundEngine';
 import {
+  doesPlayerTouchDrop,
   doesTileOverlapPlayer,
   isWithinReach,
   stepPlayerPhysics,
   TILE_SIZE,
   type MovementInput,
 } from './physics';
-import { ROLE_META } from './roles';
+import { canModerate, ROLE_META } from './roles';
 import { measureWorldStorage } from './worldGen';
 import {
   advanceComboStreak,
@@ -49,12 +50,15 @@ import {
   sanitizeDoorLabel,
   type DoorConfig,
 } from './doors';
+import { getEmoteById } from './commands';
 import type { AvatarAccessory } from './shop';
 import type {
+  EmoteId,
   GamePhase,
   HudSnapshot,
   NearbyDoorInfo,
   PlayerActor,
+  PlayerModFlags,
   Role,
   ToolMode,
   WorldData,
@@ -233,11 +237,13 @@ export class GrowVaultEngine {
   private hitstopTimer = 0;
   private trauma = 0;
 
-  // Input state
+  // Input state (V2.02: latched jumpQueued prevents swallowed fast taps / hitstop lag!)
   private keysHeld = new Set<string>();
   private touchState = { left: false, right: false, jump: false, down: false, action: false };
   private jumpWasHeld = false;
+  private jumpQueued = false;
   private pointerDown = false;
+  private activeCanvasPointerId: number | null = null;
   private pointerButton = 0;
   private pointerClientX = 0;
   private pointerClientY = 0;
@@ -245,6 +251,22 @@ export class GrowVaultEngine {
   private hoverTileX = -1;
   private hoverTileY = -1;
   private actionCooldown = 0;
+
+  // V2.02 Emotes, floating Growtopia chat bubbles & Moderator/Admin state flags
+  private activeEmote: EmoteId | null = null;
+  private activeEmoteTimer = 0;
+  private emoteParticleAccum = 0;
+  private speechBubbleText = '';
+  private speechBubbleTimer = 0;
+  private modFlags: PlayerModFlags = {
+    fly: false,
+    ghost: false,
+    invis: false,
+    frozen: false,
+    muted: false,
+    cursed: false,
+    speedMult: 1,
+  };
 
   // Tile damage map, pooled particles, drops, floating labels
   private damageMap = new Map<number, TileDamage>();
@@ -266,6 +288,8 @@ export class GrowVaultEngine {
   private plantedTrees = new Map<string, PlantedTree>();
   private placedLocks = new Map<string, PlacedLock>();
   private doors = new Map<string, DoorConfig>();
+  private doorOpenMap = new Map<string, number>();
+  private lastInWater = false;
   private doorEnterCooldown = 0;
   private lastNearbyDoorKey = '';
   private combo: ComboState = { count: 0, lastBreakAtMs: 0 };
@@ -355,6 +379,7 @@ export class GrowVaultEngine {
   private scanWorldEntities(seedDefaultDoors: boolean): void {
     this.plantedTrees.clear();
     this.placedLocks.clear();
+    this.doorOpenMap.clear();
     if (seedDefaultDoors) {
       this.doors.clear();
     }
@@ -502,8 +527,10 @@ export class GrowVaultEngine {
     }
 
     const fgId = this.world.fg[idx];
-    // Planted Growtopia seed trees render dynamically (seed -> sprout -> mature fruiting tree) in drawWorldPropsOverlays!
-    if (fgId !== AIR_ID && !isSeedId(fgId)) {
+    // Planted seed trees, animated liquids (#34 Lava, #36 Water, #117 Acid) & pass-through doors render live!
+    const isDynamicTile =
+      isSeedId(fgId) || fgId === 34 || fgId === 36 || fgId === 117 || getBlock(fgId)?.isDoor === true;
+    if (fgId !== AIR_ID && !isDynamicTile) {
       const sp = getBlockSprite(fgId);
       if (sp) wctx.drawImage(sp, px, py);
     }
@@ -823,6 +850,29 @@ export class GrowVaultEngine {
       mctx.imageSmoothingEnabled = false;
       mctx.drawImage(this.worldCacheCanvas, 0, 0, target.width, target.height);
     }
+    // Paint dynamic liquids & doors onto minimap since they are drawn live in main viewport
+    const tw = Math.max(1, Math.ceil(target.width / this.world.width));
+    const th = Math.max(1, Math.ceil(target.height / this.world.height));
+    for (let ty = 0; ty < this.world.height; ty++) {
+      const row = ty * this.world.width;
+      const my = Math.floor((ty / this.world.height) * target.height);
+      for (let tx = 0; tx < this.world.width; tx++) {
+        const id = this.world.fg[row + tx];
+        if (id === 34) {
+          mctx.fillStyle = '#F97316';
+          mctx.fillRect(Math.floor((tx / this.world.width) * target.width), my, tw, th);
+        } else if (id === 36) {
+          mctx.fillStyle = '#0EA5E9';
+          mctx.fillRect(Math.floor((tx / this.world.width) * target.width), my, tw, th);
+        } else if (id === 117) {
+          mctx.fillStyle = '#84CC16';
+          mctx.fillRect(Math.floor((tx / this.world.width) * target.width), my, tw, th);
+        } else if (id !== AIR_ID && getBlock(id)?.isDoor) {
+          mctx.fillStyle = '#FDE047';
+          mctx.fillRect(Math.floor((tx / this.world.width) * target.width), my, tw, th);
+        }
+      }
+    }
     const sx = (this.world.spawnX / this.world.width) * target.width;
     const sy = (this.world.spawnY / this.world.height) * target.height;
     mctx.fillStyle = '#38BDF8';
@@ -842,7 +892,161 @@ export class GrowVaultEngine {
   }
 
   public setTouchInput(patch: Partial<typeof this.touchState>): void {
+    // Latch rising edge synchronously so ultra-short touch taps NEVER get dropped between frames!
+    if (patch.jump === true && !this.touchState.jump) {
+      this.jumpQueued = true;
+    }
     Object.assign(this.touchState, patch);
+  }
+
+  public triggerEmote(emote: EmoteId, speech?: string): void {
+    const def = getEmoteById(emote);
+    this.activeEmote = emote;
+    this.activeEmoteTimer = def?.durationSec ?? 3.6;
+    this.emoteParticleAccum = 0;
+    const cx = this.player.x + this.player.w * 0.5;
+    const cy = this.player.y + 4;
+    this.spawnBurst(cx, cy, def?.particleColor ?? '#FDE047', 8, 95);
+    if (speech) {
+      this.showSpeechBubble(speech);
+    } else if (def) {
+      this.addFloatingText(cx, cy - 18, def.symbol, def.color);
+    }
+    this.pushHud(true);
+  }
+
+  public showSpeechBubble(text: string): void {
+    const clean = text.trim().slice(0, 72);
+    if (!clean) return;
+    this.speechBubbleText = clean;
+    this.speechBubbleTimer = Math.max(3.6, Math.min(7.5, 2.4 + clean.length * 0.08));
+  }
+
+  public getModFlags(): PlayerModFlags {
+    return { ...this.modFlags };
+  }
+
+  public toggleModFlag(flag: 'fly' | 'ghost' | 'invis'): boolean {
+    this.modFlags = { ...this.modFlags, [flag]: !this.modFlags[flag] };
+    const active = this.modFlags[flag];
+    const cx = this.player.x + this.player.w * 0.5;
+    const cy = this.player.y;
+    const label =
+      flag === 'fly'
+        ? active ? 'MOD FLY ON' : 'MOD FLY OFF'
+        : flag === 'ghost'
+        ? active ? 'GHOST NOCLIP ON' : 'GHOST OFF'
+        : active ? 'INVIS ON' : 'INVIS OFF';
+    this.addFloatingText(cx, cy - 12, label, active ? '#7CE2F7' : '#CBD5E1');
+    this.spawnBurst(cx, cy + 12, active ? '#38BDF8' : '#94A3B8', 8, 90);
+    this.pushHud(true);
+    return active;
+  }
+
+  public setModFlags(patch: Partial<PlayerModFlags>): void {
+    this.modFlags = { ...this.modFlags, ...patch };
+    this.pushHud(true);
+  }
+
+  public setSpeedMultiplier(mult: number): void {
+    const safe = Math.max(0.5, Math.min(3, mult));
+    this.modFlags = { ...this.modFlags, speedMult: safe };
+    this.addFloatingText(this.player.x + 11, this.player.y - 10, `Speed ${safe}x`, '#6EE7B7');
+    this.pushHud(true);
+  }
+
+  public healPlayer(): void {
+    this.modFlags = { ...this.modFlags, frozen: false, muted: false, cursed: false };
+    this.player.hurtTimer = 0;
+    this.spawnBurst(this.player.x + 11, this.player.y + 10, '#34D399', 12, 110);
+    this.addFloatingText(this.player.x + 11, this.player.y - 12, '✨ HEALED!', '#6EE7B7');
+    this.pushHud(true);
+  }
+
+  public growAllTrees(): number {
+    let count = 0;
+    const pastMs = Date.now() - 1000 * 60 * 60 * 24;
+    for (const tree of this.plantedTrees.values()) {
+      tree.plantedAtMs = pastMs;
+      count += 1;
+      this.spawnBurst((tree.tx + 0.5) * TILE_SIZE, tree.ty * TILE_SIZE, '#FDE047', 4, 70);
+    }
+    if (count > 0) {
+      soundEngine.play('gem');
+      this.addFloatingText(this.player.x + 11, this.player.y - 14, `${count} Pohon Matang!`, '#A7F3D0');
+    }
+    return count;
+  }
+
+  public clearAllDrops(): number {
+    const count = this.drops.length;
+    this.drops = [];
+    if (count > 0) {
+      this.addFloatingText(this.player.x + 11, this.player.y - 12, `-${count} Drop`, '#BAE6FD');
+    }
+    return count;
+  }
+
+  public fillBackgroundUpper(blockId: number): number {
+    const def = getBlock(blockId);
+    if (!def || def.layer !== 'background') return 0;
+    const maxRow = Math.min(this.world.height - 2, this.world.spawnY + 1);
+    let filled = 0;
+    for (let y = 2; y <= maxRow; y++) {
+      for (let x = 0; x < this.world.width; x++) {
+        this.world.bg[y * this.world.width + x] = blockId;
+        filled += 1;
+      }
+    }
+    this.worldCacheDirty = true;
+    this.world.dirty = true;
+    this.refreshStorageMetrics();
+    this.pushHud(true);
+    return filled;
+  }
+
+  public setSpawnAtPlayer(): { tx: number; ty: number } {
+    const tx = Math.max(1, Math.min(this.world.width - 2, Math.floor((this.player.x + this.player.w * 0.5) / TILE_SIZE)));
+    const ty = Math.max(2, Math.min(this.world.height - 3, Math.floor((this.player.y + this.player.h - 4) / TILE_SIZE)));
+    this.world.spawnX = tx;
+    this.world.spawnY = ty;
+    this.world.dirty = true;
+    this.addFloatingText((tx + 0.5) * TILE_SIZE, ty * TILE_SIZE - 10, `Spawn (${tx},${ty})`, '#FEF08A');
+    return { tx, ty };
+  }
+
+  public unlockAllLocks(): number {
+    const count = this.placedLocks.size;
+    this.placedLocks.clear();
+    this.world.isLocked = false;
+    this.world.isPublic = true;
+    this.world.dirty = true;
+    this.pushHud(true);
+    return count;
+  }
+
+  public inspectWorldStats(): {
+    solidBlocks: number;
+    trees: number;
+    locks: number;
+    doors: number;
+    drops: number;
+    rleBytes: number;
+    rawBytes: number;
+  } {
+    let solidBlocks = 0;
+    for (let i = 0; i < this.world.fg.length; i++) {
+      if (this.world.fg[i] !== AIR_ID) solidBlocks += 1;
+    }
+    return {
+      solidBlocks,
+      trees: this.plantedTrees.size,
+      locks: this.placedLocks.size,
+      doors: this.doors.size,
+      drops: this.drops.length,
+      rleBytes: this.cachedStorage.rleBytes,
+      rawBytes: this.cachedStorage.rawBytes,
+    };
   }
 
   public getWorld(): WorldData {
@@ -856,7 +1060,7 @@ export class GrowVaultEngine {
       this.drops = [];
       this.signs =
         world.name === 'START'
-          ? { '29,17': 'GrowVault V2.01 · Splice 2 Seed di tanah! Wrench [E]' }
+          ? { '29,17': 'GrowVault V2.02 · /emotes, /help, Splice 2 Seed! Wrench [E]' }
           : world.name === 'BUYWL'
           ? { '14,17': 'Vending WL/DL · Tukar 100 WL -> /dl' }
           : {};
@@ -997,6 +1201,9 @@ export class GrowVaultEngine {
   private clearInputs = (): void => {
     this.keysHeld.clear();
     this.pointerDown = false;
+    this.activeCanvasPointerId = null;
+    this.jumpQueued = false;
+    this.jumpWasHeld = false;
     this.touchState.left = false;
     this.touchState.right = false;
     this.touchState.jump = false;
@@ -1012,6 +1219,9 @@ export class GrowVaultEngine {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
       e.preventDefault();
     }
+    if (!e.repeat && (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp')) {
+      this.jumpQueued = true;
+    }
     this.keysHeld.add(e.code);
   };
 
@@ -1025,6 +1235,9 @@ export class GrowVaultEngine {
 
   private handlePointerDown = (e: PointerEvent): void => {
     if (this.phase !== 'playing' || this.inputBlockedByUi) return;
+    // Ignore secondary pointers when a canvas drag is already active (multi-touch buttons call stopPropagation)
+    if (this.activeCanvasPointerId !== null && this.activeCanvasPointerId !== e.pointerId) return;
+    this.activeCanvasPointerId = e.pointerId;
     this.pointerDown = true;
     this.pointerButton = e.button;
     this.pointerClientX = e.clientX;
@@ -1034,18 +1247,22 @@ export class GrowVaultEngine {
     this.tryPointerAction(true);
   };
 
-  private handlePointerUp = (): void => {
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (this.activeCanvasPointerId !== null && e.pointerId !== this.activeCanvasPointerId) return;
+    this.activeCanvasPointerId = null;
     this.pointerDown = false;
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.activeCanvasPointerId !== null && e.pointerId !== this.activeCanvasPointerId) return;
     this.pointerClientX = e.clientX;
     this.pointerClientY = e.clientY;
     this.pointerInside = true;
     this.updateHoverTile();
   };
 
-  private handlePointerLeave = (): void => {
+  private handlePointerLeave = (e: PointerEvent): void => {
+    if (this.activeCanvasPointerId !== null && e.pointerId !== this.activeCanvasPointerId) return;
     this.pointerInside = false;
     this.hoverTileX = -1;
     this.hoverTileY = -1;
@@ -1108,6 +1325,25 @@ export class GrowVaultEngine {
       soundEngine.play('command');
       this.actionCooldown = 0.28;
       return;
+    }
+
+    // V2.02 Interactive fun feedback when punching Dice (#150), Roulette (#151), or Piano Note (#152)
+    if (isInitialClick && (forcePunch || this.toolMode === 'fist')) {
+      if (fgId === 150) {
+        const roll = Math.floor(Math.random() * 6) + 1;
+        this.addFloatingText(targetPxX, targetPxY - 14, `🎲 ${roll}`, '#FEF08A');
+        this.callbacks.onSystemMessage(`🎲 ${this.player.displayName} melempar Dice Block → ${roll}!`, 'system');
+      } else if (fgId === 151) {
+        const spin = Math.floor(Math.random() * 37);
+        const col = spin === 0 ? '#34D399' : spin % 2 === 0 ? '#E2E8F0' : '#FCA5A5';
+        this.addFloatingText(targetPxX, targetPxY - 14, `🎡 ${spin}`, col);
+        this.callbacks.onSystemMessage(`🎡 ${this.player.displayName} memutar Roulette Wheel → ${spin}!`, 'system');
+      } else if (fgId === 152) {
+        const notes = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+        const note = notes[(tx + ty) % notes.length];
+        this.addFloatingText(targetPxX, targetPxY - 14, `♪ ${note}`, '#7CE2F7');
+        soundEngine.play('gem');
+      }
     }
 
     // Area Lock & World Lock permission guard
@@ -1506,7 +1742,7 @@ export class GrowVaultEngine {
           this.doors.delete(tKey);
         }
 
-        // Drop floating block pickup (NO downward gravity — pops softly and floats at break tile!)
+        // Drop floating block pickup (NO downward gravity — settles neatly inside the broken tile!)
         this.drops.push({
           id: this.nextDropId++,
           kind: 'block',
@@ -1514,8 +1750,8 @@ export class GrowVaultEngine {
           amount: 1 + extraBlockCount,
           x: targetPxX,
           y: targetPxY,
-          vx: (Math.random() - 0.5) * 68,
-          vy: (Math.random() - 0.5) * 42 - 12,
+          vx: (Math.random() - 0.5) * 26,
+          vy: (Math.random() - 0.5) * 18 - 6,
           age: 0,
           pickupDelay: 0.38,
         });
@@ -1531,10 +1767,10 @@ export class GrowVaultEngine {
                 kind: 'block',
                 blockId: seedId,
                 amount: 1,
-                x: targetPxX + (Math.random() - 0.5) * 10,
+                x: targetPxX + (Math.random() - 0.5) * 8,
                 y: targetPxY + (Math.random() - 0.5) * 6,
-                vx: (Math.random() - 0.5) * 86,
-                vy: (Math.random() - 0.5) * 46 - 14,
+                vx: (Math.random() - 0.5) * 30,
+                vy: (Math.random() - 0.5) * 18 - 8,
                 age: 0,
                 pickupDelay: 0.44,
               });
@@ -1563,10 +1799,10 @@ export class GrowVaultEngine {
             id: this.nextDropId++,
             kind: 'gem',
             amount: gemAmt,
-            x: targetPxX + (Math.random() - 0.5) * 10,
-            y: targetPxY - 3,
-            vx: (Math.random() - 0.5) * 82,
-            vy: (Math.random() - 0.5) * 44 - 16,
+            x: targetPxX + (Math.random() - 0.5) * 8,
+            y: targetPxY - 2,
+            vx: (Math.random() - 0.5) * 28,
+            vy: (Math.random() - 0.5) * 18 - 8,
             age: 0,
             pickupDelay: 0.34,
             gemColor,
@@ -1681,14 +1917,14 @@ export class GrowVaultEngine {
       this.render();
 
       const elapsed = performance.now() - frameStart;
-      // On GPU/fast devices (elapsed <= 10ms) run at full native 60Hz rAF;
-      // on slow CPU/software renderers yield briefly so UI & compositor stay snappy.
-      if (elapsed > 10) {
+      // Run at full native 60Hz+ rAF on desktop and mobile phones (zero artificial jump/input delay!).
+      // Only yield briefly if a severely stalled software renderer exceeds 45ms on a single frame.
+      if (elapsed > 45) {
         this.paceTimerId = window.setTimeout(() => {
           if (!this.destroyed) {
             this.rafId = requestAnimationFrame(tick);
           }
-        }, Math.min(48, Math.round(elapsed)));
+        }, Math.min(32, Math.round(elapsed * 0.5)));
       } else {
         this.rafId = requestAnimationFrame(tick);
       }
@@ -1734,18 +1970,45 @@ export class GrowVaultEngine {
       return;
     }
 
-    // Sim-level hitstop freeze on heavy breaks
+    // Sim-level hitstop freeze on heavy breaks (note: jumpQueued stays latched across hitstop!)
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       this.updateParticles(dt * 0.25);
       return;
     }
 
+    // Decay active emote & floating speech bubble timers
+    if (this.activeEmoteTimer > 0) {
+      this.activeEmoteTimer = Math.max(0, this.activeEmoteTimer - dt);
+      this.emoteParticleAccum += dt;
+      if (
+        this.activeEmote &&
+        this.emoteParticleAccum >= 0.42 &&
+        ['love', 'kiss', 'cry', 'furious', 'dance', 'cheer', 'sleep'].includes(this.activeEmote)
+      ) {
+        this.emoteParticleAccum = 0;
+        const emDef = getEmoteById(this.activeEmote);
+        const px = this.player.x + this.player.w * 0.5 + (Math.random() - 0.5) * 14;
+        const py = this.player.y + (this.activeEmote === 'cry' ? 8 : -2);
+        this.spawnBurst(px, py, emDef?.particleColor ?? '#FDE047', 1, 28);
+      }
+      if (this.activeEmoteTimer <= 0) {
+        this.activeEmote = null;
+      }
+    }
+    if (this.speechBubbleTimer > 0) {
+      this.speechBubbleTimer = Math.max(0, this.speechBubbleTimer - dt);
+      if (this.speechBubbleTimer <= 0) {
+        this.speechBubbleText = '';
+      }
+    }
+
     this.doorEnterCooldown = Math.max(0, this.doorEnterCooldown - dt);
 
-    // Quick door entry when standing still on a linked door and pressing W/ArrowUp
+    // Quick door entry when standing still on a linked door and pressing W/ArrowUp (never hijacks touch-jump!)
     const upOnlyPressed =
       !this.inputBlockedByUi &&
+      !this.touchState.jump &&
       (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) &&
       !this.keysHeld.has('Space') &&
       !this.jumpWasHeld &&
@@ -1756,25 +2019,40 @@ export class GrowVaultEngine {
       if (near && near.destination) {
         this.tryEnterNearbyDoor();
         this.jumpWasHeld = true;
+        this.jumpQueued = false;
         return;
       }
     }
 
-    // Gather movement input
+    // Gather movement input (consumes latched jumpQueued so ultra-fast taps fire on frame 0!)
     const jumpHeld =
       !this.inputBlockedByUi &&
       (this.keysHeld.has('Space') ||
         this.keysHeld.has('KeyW') ||
         this.keysHeld.has('ArrowUp') ||
         this.touchState.jump);
+    const jumpJustPressed = !this.inputBlockedByUi && (this.jumpQueued || (jumpHeld && !this.jumpWasHeld));
+    const jumpJustReleased = !jumpHeld && this.jumpWasHeld && !this.jumpQueued;
+    this.jumpQueued = false;
 
+    const isFlying = this.modFlags.fly || this.modFlags.ghost;
     const input: MovementInput = {
       left: !this.inputBlockedByUi && (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') || this.touchState.left),
       right: !this.inputBlockedByUi && (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') || this.touchState.right),
-      down: !this.inputBlockedByUi && (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') || this.touchState.down),
+      down:
+        !this.inputBlockedByUi &&
+        (this.keysHeld.has('KeyS') ||
+          this.keysHeld.has('ArrowDown') ||
+          (isFlying && (this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight'))) ||
+          this.touchState.down),
       jumpHeld,
-      jumpJustPressed: jumpHeld && !this.jumpWasHeld,
-      jumpJustReleased: !jumpHeld && this.jumpWasHeld,
+      jumpJustPressed,
+      jumpJustReleased,
+      fly: this.modFlags.fly,
+      ghost: this.modFlags.ghost,
+      frozen: this.modFlags.frozen,
+      speedMult: this.modFlags.speedMult,
+      isTileBlocked: (tx, ty) => this.isLockedDoorTile(tx, ty),
     };
     this.jumpWasHeld = jumpHeld;
 
@@ -1787,6 +2065,11 @@ export class GrowVaultEngine {
       soundEngine.play('land');
       this.spawnBurst(this.player.x + this.player.w * 0.5, this.player.y + this.player.h, '#CBD5E1', 5, 70);
     }
+    if (phys.waterSplash) {
+      soundEngine.play('land');
+      this.spawnBurst(this.player.x + this.player.w * 0.5, this.player.y + this.player.h - 4, '#BAE6FD', 8, 95);
+      this.spawnBurst(this.player.x + this.player.w * 0.5, this.player.y + this.player.h - 2, '#38BDF8', 5, 75);
+    }
     if (phys.bounced) {
       soundEngine.play('bounce');
       this.trauma = Math.min(1, this.trauma + 0.18);
@@ -1795,7 +2078,7 @@ export class GrowVaultEngine {
     if (phys.lavaHit) {
       soundEngine.play('hurt');
       this.trauma = Math.min(1, this.trauma + 0.35);
-      this.spawnBurst(this.player.x + this.player.w * 0.5, this.player.y + this.player.h, '#F97316', 12, 160);
+      this.spawnBurst(this.player.x + this.player.w * 0.5, this.player.y + this.player.h * 0.6, '#F97316', 12, 160);
       this.addFloatingText(this.player.x + 11, this.player.y - 8, 'Panas!', '#FCA5A5');
     }
 
@@ -1815,27 +2098,97 @@ export class GrowVaultEngine {
     this.camY += (targetCamY - this.camY) * follow;
     this.clampCamera();
 
+    this.updateDoorAnimations(dt);
     this.updateDrops(dt);
     this.updateParticles(dt);
     this.updateFloatingTexts(dt);
 
-    // Push discrete integer coordinate or nearby door changes to React HUD at most ~8Hz
+    // Push discrete integer coordinate, water state, or nearby door changes to React HUD at most ~8Hz
     const tx = Math.floor((this.player.x + this.player.w * 0.5) / TILE_SIZE);
     const ty = Math.floor((this.player.y + this.player.h * 0.5) / TILE_SIZE);
     const doorNear = this.getNearbyDoor();
     const doorKey = doorNear ? `${doorNear.tx},${doorNear.ty}:${doorNear.destination}` : '';
     if (
-      (tx !== this.lastTileX || ty !== this.lastTileY || doorKey !== this.lastNearbyDoorKey) &&
+      (tx !== this.lastTileX ||
+        ty !== this.lastTileY ||
+        doorKey !== this.lastNearbyDoorKey ||
+        this.player.inWater !== this.lastInWater) &&
       this.elapsedTime - this.lastHudPushAt > 0.1
     ) {
       this.pushHud(false);
     }
   }
 
+  private canActorPassDoor(tx: number, ty: number): boolean {
+    if (this.modFlags.ghost || canModerate(this.player.role)) return true;
+    const cfg = this.doors.get(lockTileKey(tx, ty));
+    if (!cfg || cfg.isPublic) return true;
+    return canActorEditTile(
+      this.world,
+      tx,
+      ty,
+      this.actorId,
+      this.player.displayName,
+      this.player.role,
+      this.placedLocks,
+      false
+    ).allowed;
+  }
+
+  private isLockedDoorTile(tx: number, ty: number): boolean {
+    if (tx < 0 || tx >= this.world.width || ty < 0 || ty >= this.world.height) return false;
+    const fgId = this.world.fg[ty * this.world.width + tx];
+    if (fgId === AIR_ID || fgId === 17) return false;
+    if (!getBlock(fgId)?.isDoor) return false;
+    return !this.canActorPassDoor(tx, ty);
+  }
+
+  private updateDoorAnimations(dt: number): void {
+    const pCx = this.player.x + this.player.w * 0.5;
+    const pCy = this.player.y + this.player.h * 0.5;
+    const pTx = Math.floor(pCx / TILE_SIZE);
+    const pTy = Math.floor(pCy / TILE_SIZE);
+    const wantedOpen = new Set<string>();
+
+    if (this.phase === 'playing' && !this.modFlags.invis) {
+      for (let ty = Math.max(0, pTy - 2); ty <= Math.min(this.world.height - 1, pTy + 2); ty++) {
+        const row = ty * this.world.width;
+        for (let tx = Math.max(0, pTx - 2); tx <= Math.min(this.world.width - 1, pTx + 2); tx++) {
+          const fgId = this.world.fg[row + tx];
+          if (fgId === AIR_ID || !getBlock(fgId)?.isDoor) continue;
+          const dCx = (tx + 0.5) * TILE_SIZE;
+          const dCy = (ty + 0.5) * TILE_SIZE;
+          if (
+            Math.abs(pCx - dCx) <= TILE_SIZE * 1.18 &&
+            Math.abs(pCy - dCy) <= TILE_SIZE * 0.94 &&
+            this.canActorPassDoor(tx, ty)
+          ) {
+            const key = lockTileKey(tx, ty);
+            wantedOpen.add(key);
+            if (!this.doorOpenMap.has(key)) {
+              this.doorOpenMap.set(key, 0);
+            }
+          }
+        }
+      }
+    }
+
+    for (const [key, prev] of this.doorOpenMap.entries()) {
+      const target = wantedOpen.has(key) ? 1 : 0;
+      const speed = target > prev ? 8.5 : 5.2;
+      const next = prev + Math.sign(target - prev) * Math.min(Math.abs(target - prev), speed * dt);
+      if (next <= 0.005 && target === 0) {
+        this.doorOpenMap.delete(key);
+      } else {
+        this.doorOpenMap.set(key, next);
+      }
+    }
+  }
+
   private updateDrops(dt: number): void {
-    const px = this.player.x + this.player.w * 0.5;
-    const py = this.player.y + this.player.h * 0.5;
-    // Growtopia-authentic FLOATING drops (ZERO downward gravity — pop out briefly, damp to hover & bob in mid-air!)
+    // Ghost moderators phase past items without collecting anything
+    const canCollect = !this.modFlags.ghost;
+    // Growtopia-authentic FLOATING drops (ZERO downward gravity, ZERO long-range magnet!)
     const damp = Math.exp(-8.5 * dt);
     const maxX = (this.world.width - 0.4) * TILE_SIZE;
     const maxY = (this.world.height - 0.8) * TILE_SIZE;
@@ -1855,15 +2208,8 @@ export class GrowVaultEngine {
       else if (d.y > maxY) d.y = maxY;
 
       const readyAge = d.pickupDelay ?? 0.36;
-      const pullRadius = d.kind === 'gem' ? 56 : 36;
-      const dist = Math.hypot(px - d.x, py - d.y);
-      if (d.age > readyAge && dist < pullRadius) {
-        const pull = 340 * dt;
-        d.x += ((px - d.x) / Math.max(1, dist)) * pull;
-        d.y += ((py - d.y) / Math.max(1, dist)) * pull;
-      }
-
-      if (d.age > readyAge && dist < 21) {
+      // Direct character hitbox contact required — never auto-vacuums items before touching!
+      if (canCollect && d.age > readyAge && doesPlayerTouchDrop(this.player, d.x, d.y, d.kind)) {
         if (d.kind === 'gem') {
           this.callbacks.onGainGems(d.amount);
           soundEngine.play('gem');
@@ -1909,10 +2255,19 @@ export class GrowVaultEngine {
     const ty = Math.floor((this.player.y + this.player.h * 0.5) / TILE_SIZE);
     const nearbyDoor = this.getNearbyDoor();
     const doorKey = nearbyDoor ? `${nearbyDoor.tx},${nearbyDoor.ty}:${nearbyDoor.destination}` : '';
-    if (!force && tx === this.lastTileX && ty === this.lastTileY && doorKey === this.lastNearbyDoorKey) return;
+    if (
+      !force &&
+      tx === this.lastTileX &&
+      ty === this.lastTileY &&
+      doorKey === this.lastNearbyDoorKey &&
+      this.player.inWater === this.lastInWater
+    ) {
+      return;
+    }
     this.lastTileX = tx;
     this.lastTileY = ty;
     this.lastNearbyDoorKey = doorKey;
+    this.lastInWater = this.player.inWater;
     this.lastHudPushAt = this.elapsedTime;
     this.callbacks.onHudUpdate({
       worldName: this.world.name,
@@ -1928,6 +2283,9 @@ export class GrowVaultEngine {
       blocksPlaced: this.blocksPlaced,
       nearbyDoor,
       activeLockCount: this.placedLocks.size,
+      activeEmote: this.activeEmote,
+      modFlags: { ...this.modFlags },
+      inWater: this.player.inWater,
     });
   }
 
@@ -2030,6 +2388,9 @@ export class GrowVaultEngine {
         (maxTy - minTy + 1) * TILE_SIZE
       );
     }
+
+    // Live animated Doors/Entrances (open on pass-through!) & animated Lava / Water / Acid liquids
+    this.drawAnimatedDoorsAndLiquids(ctx, minTx, maxTx, minTy, maxTy);
 
     // Dynamic soft circular halos on visible emissive blocks (including V2 blocks 50..57)
     for (let ty = minTy; ty <= maxTy; ty++) {
@@ -2220,6 +2581,9 @@ export class GrowVaultEngine {
 
     // Player Avatar
     this.drawPlayer(ctx);
+
+    // Translucent water sheen & foam line drawn over the player's submerged body
+    this.drawWaterForegroundSheen(ctx, minTx, maxTx, minTy, maxTy);
 
     // Pooled Particles
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -2502,6 +2866,292 @@ export class GrowVaultEngine {
     }
   }
 
+  private drawAnimatedDoorsAndLiquids(
+    ctx: CanvasRenderingContext2D,
+    minTx: number,
+    maxTx: number,
+    minTy: number,
+    maxTy: number
+  ): void {
+    const t = this.elapsedTime;
+    const w = this.world.width;
+
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const row = ty * w;
+      const py = ty * TILE_SIZE;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const fgId = this.world.fg[row + tx];
+        if (fgId === AIR_ID) continue;
+        const px = tx * TILE_SIZE;
+
+        // 1. Live animated Magma Lava (#34)
+        if (fgId === 34) {
+          const sameAbove = ty > 0 && this.world.fg[(ty - 1) * w + tx] === 34;
+          const topWave = sameAbove ? 0 : Math.round(2 + Math.sin(t * 4.2 + tx * 1.1) * 1.4);
+          // Deep molten body
+          ctx.fillStyle = '#B91C1C';
+          ctx.fillRect(px, py + topWave, TILE_SIZE, TILE_SIZE - topWave);
+          ctx.fillStyle = '#7F1D1D';
+          ctx.fillRect(px, py + 22, TILE_SIZE, 10);
+          // Scrolling magma ribbons
+          const shift1 = Math.floor((t * 14 + ty * 7) % TILE_SIZE);
+          const shift2 = Math.floor((t * 9 + ty * 13) % TILE_SIZE);
+          ctx.fillStyle = '#EA580C';
+          ctx.fillRect(px + (shift1 % 16), py + 10, 12, 4);
+          ctx.fillRect(px + ((shift1 + 18) % 22), py + 20, 10, 4);
+          ctx.fillStyle = '#F97316';
+          ctx.fillRect(px + ((24 - shift2 % 20)), py + 15, 11, 3);
+          // Dark basalt crust chunks
+          ctx.fillStyle = '#450A0A';
+          ctx.fillRect(px + ((tx * 7 + 4) % 20), py + 12, 8, 3);
+          ctx.fillRect(px + ((tx * 11 + 14) % 22), py + 24, 9, 4);
+          // Glowing yellow hot veins
+          ctx.fillStyle = '#FDE047';
+          ctx.fillRect(px + ((shift1 + 2) % 22), py + 11, 6, 2);
+          ctx.fillRect(px + ((22 - shift2 % 18)), py + 16, 5, 2);
+          ctx.fillRect(px + ((shift1 + 12) % 24), py + 26, 6, 2);
+          // Bubbling wavy surface crest when air is above
+          if (!sameAbove) {
+            ctx.fillStyle = '#450A0A';
+            ctx.fillRect(px, py + topWave, TILE_SIZE, 2);
+            ctx.fillStyle = '#F97316';
+            ctx.fillRect(px, py + topWave + 2, TILE_SIZE, 4);
+            ctx.fillStyle = '#FEF08A';
+            const b1 = Math.floor(Math.sin(t * 5 + tx * 2.1) * 2);
+            ctx.fillRect(px + 3, py + topWave + 2, 8, 2);
+            ctx.fillRect(px + 17, py + topWave + 3, 10, 2);
+            ctx.fillStyle = '#FEF9C3';
+            ctx.fillRect(px + 5, py + topWave + 2, 4, 1);
+            // Popping magma bubble crest
+            if (b1 > 0) {
+              ctx.fillStyle = '#FDE047';
+              ctx.fillRect(px + 12 + (tx % 3) * 4, py + topWave - 2, 4, 4);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(px + 13 + (tx % 3) * 4, py + topWave - 1, 2, 1);
+            }
+          }
+          continue;
+        }
+
+        // 2. Live animated Spring Water (#36)
+        if (fgId === 36) {
+          const sameAbove = ty > 0 && this.world.fg[(ty - 1) * w + tx] === 36;
+          const sameLeft = tx > 0 && this.world.fg[row + tx - 1] === 36;
+          const sameRight = tx < w - 1 && this.world.fg[row + tx + 1] === 36;
+          const topWave = sameAbove ? 0 : Math.round(2.5 + Math.sin(t * 3.8 + tx * 0.95) * 1.6);
+          // Vivid layered cobalt-cerulean water body (unmistakable even against bright blue sky!)
+          ctx.fillStyle = 'rgba(2, 132, 199, 0.88)';
+          ctx.fillRect(px, py + topWave, TILE_SIZE, TILE_SIZE - topWave);
+          ctx.fillStyle = 'rgba(3, 105, 161, 0.72)';
+          ctx.fillRect(px, py + 14, TILE_SIZE, 18);
+          ctx.fillStyle = 'rgba(7, 89, 133, 0.65)';
+          ctx.fillRect(px, py + 24, TILE_SIZE, 8);
+          // Scrolling light caustic ribbons
+          const flow = Math.floor((t * 16 + ty * 9) % TILE_SIZE);
+          ctx.fillStyle = 'rgba(125, 211, 252, 0.65)';
+          ctx.fillRect(px + (flow % 18), py + 10, 11, 2);
+          ctx.fillRect(px + ((flow + 14) % 20), py + 18, 10, 2);
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.52)';
+          ctx.fillRect(px + ((20 - (flow % 18))), py + 25, 9, 2);
+          // Rising animated air bubbles
+          const bubY1 = py + 28 - Math.floor((t * 14 + tx * 11 + ty * 5) % 20);
+          const bubY2 = py + 28 - Math.floor((t * 11 + tx * 23 + ty * 13) % 20);
+          if (bubY1 > py + topWave + 4) {
+            ctx.fillStyle = '#BAE6FD';
+            ctx.fillRect(px + 7, bubY1, 3, 3);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(px + 7, bubY1, 1, 1);
+          }
+          if (bubY2 > py + topWave + 4) {
+            ctx.fillStyle = '#7DD3FC';
+            ctx.fillRect(px + 22, bubY2, 3, 3);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(px + 22, bubY2, 1, 1);
+          }
+          // Crisp dark shoreline edges & bright animated seafoam crest
+          if (!sameLeft) {
+            ctx.fillStyle = 'rgba(12, 74, 110, 0.75)';
+            ctx.fillRect(px, py + topWave, 2, TILE_SIZE - topWave);
+          }
+          if (!sameRight) {
+            ctx.fillStyle = 'rgba(12, 74, 110, 0.75)';
+            ctx.fillRect(px + TILE_SIZE - 2, py + topWave, 2, TILE_SIZE - topWave);
+          }
+          if (!sameAbove) {
+            for (let sx = 0; sx < TILE_SIZE; sx += 8) {
+              const wy = Math.round(topWave + Math.sin(t * 4.5 + tx * 1.4 + sx * 0.22) * 1.1);
+              ctx.fillStyle = '#0C4A6E';
+              ctx.fillRect(px + sx, py + wy, 8, 2);
+              ctx.fillStyle = '#E0F2FE';
+              ctx.fillRect(px + sx, py + wy + 2, 8, 2);
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(px + sx + 1, py + wy + 2, 4, 1);
+              ctx.fillStyle = '#38BDF8';
+              ctx.fillRect(px + sx, py + wy + 4, 8, 2);
+            }
+          }
+          continue;
+        }
+
+        // 3. Live animated Acid Pool (#117)
+        if (fgId === 117) {
+          const sameAbove = ty > 0 && this.world.fg[(ty - 1) * w + tx] === 117;
+          const topWave = sameAbove ? 0 : Math.round(2 + Math.sin(t * 4.8 + tx * 1.3) * 1.3);
+          ctx.fillStyle = '#65A30D';
+          ctx.fillRect(px, py + topWave, TILE_SIZE, TILE_SIZE - topWave);
+          ctx.fillStyle = '#3F6212';
+          ctx.fillRect(px, py + 20, TILE_SIZE, 12);
+          const flow = Math.floor((t * 15 + ty * 7) % 20);
+          ctx.fillStyle = '#A3E635';
+          ctx.fillRect(px + flow, py + 11, 10, 3);
+          ctx.fillRect(px + (20 - flow), py + 21, 9, 3);
+          ctx.fillStyle = '#ECFCCB';
+          const bub = py + 26 - Math.floor((t * 16 + tx * 17) % 18);
+          if (bub > py + topWave + 4) ctx.fillRect(px + 10 + (tx % 2) * 10, bub, 3, 3);
+          if (!sameAbove) {
+            ctx.fillStyle = '#1A2E05';
+            ctx.fillRect(px, py + topWave, TILE_SIZE, 2);
+            ctx.fillStyle = '#D9F99D';
+            ctx.fillRect(px, py + topWave + 2, TILE_SIZE, 3);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(px + 4, py + topWave + 2, 7, 1);
+            ctx.fillRect(px + 19, py + topWave + 2, 6, 1);
+          }
+          continue;
+        }
+
+        // 4. Live animated Growtopia Doors & Entrances (open smoothly when player walks near/through!)
+        const def = getBlock(fgId);
+        if (def?.isDoor) {
+          const key = lockTileKey(tx, ty);
+          const open = this.doorOpenMap.get(key) ?? 0;
+          const locked = !this.canActorPassDoor(tx, ty);
+          const sprite = getBlockSprite(fgId);
+
+          if (open <= 0.01) {
+            if (sprite) ctx.drawImage(sprite, px, py, TILE_SIZE, TILE_SIZE);
+            if (locked) {
+              // Subtle red lock indicator on closed private entrance
+              ctx.fillStyle = '#0F172A';
+              ctx.fillRect(px + 12, py + 12, 8, 8);
+              ctx.fillStyle = '#EF4444';
+              ctx.fillRect(px + 13, py + 13, 6, 6);
+              ctx.fillStyle = '#FECACA';
+              ctx.fillRect(px + 15, py + 14, 2, 3);
+            }
+          } else if (fgId === 17 || fgId === 57) {
+            // Main Door (#17) & Warp Portal (#57): draw casing + expanding radiant vortex when passing
+            if (sprite) ctx.drawImage(sprite, px, py, TILE_SIZE, TILE_SIZE);
+            const glowAlpha = (0.3 + open * 0.48 + Math.sin(t * 7) * 0.08).toFixed(2);
+            ctx.fillStyle =
+              fgId === 17 ? `rgba(165, 243, 252, ${glowAlpha})` : `rgba(94, 234, 212, ${glowAlpha})`;
+            ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 10);
+            ctx.fillStyle = `rgba(255, 255, 255, ${(open * 0.65).toFixed(2)})`;
+            const pulseW = Math.round(4 + open * 8 + Math.sin(t * 9) * 1.5);
+            ctx.fillRect(px + Math.round((TILE_SIZE - pulseW) * 0.5), py + 8, pulseW, TILE_SIZE - 14);
+          } else if (fgId === 88) {
+            // Portcullis Gate (#88): stone archway + dark open passage + iron grate raising upward!
+            ctx.fillStyle = '#1C1917';
+            ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+            ctx.fillStyle = '#57534E';
+            ctx.fillRect(px, py, TILE_SIZE, 4);
+            ctx.fillRect(px, py, 4, TILE_SIZE);
+            ctx.fillRect(px + TILE_SIZE - 4, py, 4, TILE_SIZE);
+            ctx.fillStyle = '#090D12';
+            ctx.fillRect(px + 4, py + 4, TILE_SIZE - 8, TILE_SIZE - 6);
+            // Raising iron grate clipped inside archway
+            const gateH = Math.max(2, Math.round((TILE_SIZE - 6) * (1 - open * 0.85)));
+            ctx.fillStyle = '#78716C';
+            for (const bx of [8, 14, 20]) {
+              ctx.fillRect(px + bx, py + 4, 2, gateH);
+            }
+            ctx.fillStyle = '#A8A29E';
+            ctx.fillRect(px + 4, py + 4 + gateH - 2, TILE_SIZE - 8, 2);
+            ctx.fillStyle = '#292524';
+            ctx.fillRect(px, py + TILE_SIZE - 2, TILE_SIZE, 2);
+          } else if (fgId === 89) {
+            // Shoji Door (#89): warm lantern interior + sliding paper screen!
+            ctx.fillStyle = '#451A03';
+            ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+            ctx.fillStyle = '#29150A';
+            ctx.fillRect(px + 4, py + 4, TILE_SIZE - 8, TILE_SIZE - 6);
+            ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
+            ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 10);
+            const panelW = Math.max(3, Math.round((TILE_SIZE - 8) * (1 - open * 0.78)));
+            ctx.fillStyle = '#FEF3C7';
+            ctx.fillRect(px + 4, py + 4, panelW, TILE_SIZE - 6);
+            ctx.fillStyle = '#78350F';
+            ctx.fillRect(px + 4 + panelW - 2, py + 4, 2, TILE_SIZE - 6);
+            ctx.fillRect(px + 4, py + 14, panelW, 2);
+            ctx.fillStyle = '#451A03';
+            ctx.fillRect(px, py + TILE_SIZE - 2, TILE_SIZE, 2);
+          } else {
+            // Hinged Growtopia Doors & Entrances (#16, #85, #86, #87, #90, #91):
+            // Draw outer frame, recessed open doorway cavity & inward-swinging door leaf!
+            ctx.fillStyle = def.accentColor || '#1E293B';
+            ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+            // Frame highlight
+            ctx.fillStyle = def.id === 16 ? '#B6C6D1' : def.detailColor || '#94A3B8';
+            ctx.fillRect(px, py, TILE_SIZE, 3);
+            ctx.fillRect(px + 1, py + 2, 3, TILE_SIZE - 4);
+            ctx.fillRect(px + TILE_SIZE - 4, py + 2, 3, TILE_SIZE - 4);
+            // Open dark passage interior with subtle warm/violet depth sheen
+            ctx.fillStyle = '#091119';
+            ctx.fillRect(px + 4, py + 4, TILE_SIZE - 8, TILE_SIZE - 6);
+            ctx.fillStyle =
+              fgId === 91
+                ? 'rgba(168, 85, 247, 0.24)'
+                : fgId === 90
+                ? 'rgba(250, 204, 21, 0.22)'
+                : 'rgba(125, 211, 252, 0.14)';
+            ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 10);
+            // Perspective-foreshortened swinging door leaf attached to left jamb
+            const leafW = Math.max(4, Math.round((TILE_SIZE - 8) * (1 - open * 0.72)));
+            const leafDrop = Math.round(open * 2);
+            ctx.fillStyle = def.baseColor;
+            ctx.fillRect(px + 4, py + 4 + leafDrop, leafW, TILE_SIZE - 6 - leafDrop);
+            // Inner shade & bevel on swinging edge
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+            ctx.fillRect(px + 4 + Math.max(1, leafW - 2), py + 4 + leafDrop, 2, TILE_SIZE - 6 - leafDrop);
+            // Brass/glowing door knob staying near swinging edge
+            ctx.fillStyle = def.detailColor || '#FDE047';
+            ctx.fillRect(px + 4 + Math.max(1, leafW - 4), py + 15, 2, 3);
+            // Threshold bottom sill
+            ctx.fillStyle = def.accentColor || '#1E293B';
+            ctx.fillRect(px, py + TILE_SIZE - 3, TILE_SIZE, 3);
+          }
+        }
+      }
+    }
+  }
+
+  private drawWaterForegroundSheen(
+    ctx: CanvasRenderingContext2D,
+    minTx: number,
+    maxTx: number,
+    minTy: number,
+    maxTy: number
+  ): void {
+    const t = this.elapsedTime;
+    const w = this.world.width;
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const row = ty * w;
+      const py = ty * TILE_SIZE;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        if (this.world.fg[row + tx] !== 36) continue;
+        const px = tx * TILE_SIZE;
+        const sameAbove = ty > 0 && this.world.fg[(ty - 1) * w + tx] === 36;
+        const topWave = sameAbove ? 0 : Math.round(2.5 + Math.sin(t * 3.8 + tx * 0.95) * 1.6);
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.28)';
+        ctx.fillRect(px, py + topWave, TILE_SIZE, TILE_SIZE - topWave);
+        if (!sameAbove) {
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.65)';
+          ctx.fillRect(px, py + topWave + 2, TILE_SIZE, 2);
+        }
+      }
+    }
+  }
+
   private drawWorldPropsOverlays(ctx: CanvasRenderingContext2D): void {
     const pCx = this.player.x + this.player.w * 0.5;
     const pCy = this.player.y + this.player.h * 0.5;
@@ -2597,20 +3247,61 @@ export class GrowVaultEngine {
     const footY = p.y + p.h;
     const roleMeta = ROLE_META[p.role];
 
+    const emote = this.activeEmote;
+
     // Contact shadow on ground
-    if (p.grounded) {
+    if (p.grounded && !this.modFlags.invis) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
       ctx.beginPath();
       ctx.ellipse(cx, footY, 10, 3, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
+    // Mod Fly / Ghost jetpack glow trail under feet
+    if ((this.modFlags.fly || this.modFlags.ghost) && !this.modFlags.invis) {
+      const glowR = 9 + Math.sin(this.elapsedTime * 12) * 2;
+      ctx.fillStyle = this.modFlags.ghost ? 'rgba(167, 139, 250, 0.35)' : 'rgba(56, 189, 248, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(cx, footY + 2, glowR, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cursed aura behind avatar
+    if (this.modFlags.cursed) {
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(cx, footY - 16, 16 + Math.sin(this.elapsedTime * 8) * 2, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.save();
-    ctx.translate(cx, footY);
+    if (this.modFlags.invis || this.modFlags.ghost) {
+      ctx.globalAlpha = this.modFlags.invis ? 0.36 : 0.68;
+    }
+    const emoteOffsetX = emote === 'no' ? Math.sin(this.elapsedTime * 20) * 2.2 : emote === 'dance' ? Math.sin(this.elapsedTime * 11) * 2.4 : 0;
+    const emoteHopY =
+      emote === 'dance'
+        ? Math.abs(Math.sin(this.elapsedTime * 11)) * 4
+        : emote === 'cheer' || emote === 'laugh'
+        ? Math.abs(Math.sin(this.elapsedTime * 14)) * 2.5
+        : emote === 'yes'
+        ? Math.sin(this.elapsedTime * 16) * 1.2
+        : 0;
+    ctx.translate(cx + emoteOffsetX, footY - emoteHopY);
+    if (emote === 'dance') {
+      ctx.rotate(Math.sin(this.elapsedTime * 11) * 0.08);
+    } else if (emote === 'sleep') {
+      ctx.rotate(0.06);
+    }
     ctx.scale(p.scaleX * p.facing, p.scaleY);
 
     const walkBob = p.grounded && Math.abs(p.vx) > 8 ? Math.abs(Math.sin(p.walkDist * 0.14)) * 2.2 : 0;
-    const legSwing = p.grounded && Math.abs(p.vx) > 8 ? Math.sin(p.walkDist * 0.14) * 3.5 : 0;
+    const legSwing =
+      emote === 'dance'
+        ? Math.sin(this.elapsedTime * 11) * 4
+        : p.grounded && Math.abs(p.vx) > 8
+        ? Math.sin(p.walkDist * 0.14) * 3.5
+        : 0;
     const isHurt = p.hurtTimer > 0 && Math.floor(p.hurtTimer * 24) % 2 === 0;
 
     // V2 Back Accessory (Angel Wings / Golden Wings) behind body
@@ -2647,7 +3338,7 @@ export class GrowVaultEngine {
     // Head (classic chunky Growtopia silhouette)
     ctx.fillStyle = '#0A1620';
     ctx.fillRect(-10, -31 - walkBob, 20, 15);
-    ctx.fillStyle = isHurt ? '#FEE2E2' : '#F6C8A0';
+    ctx.fillStyle = isHurt ? '#FEE2E2' : emote === 'mad' || emote === 'furious' ? '#FCA5A5' : '#F6C8A0';
     ctx.fillRect(-8, -29 - walkBob, 16, 12);
 
     // Hair tuft
@@ -2679,12 +3370,71 @@ export class GrowVaultEngine {
       ctx.fillRect(-5, hy + 1 - walkBob + hBob, 6, 1);
     }
 
-    // Expressive eyes with subtle blink
+    // Expressive Growtopia Eyes & Emote Faces
     const blinking = Math.sin(this.elapsedTime * 0.9) > 0.985;
-    if (blinking) {
+    if (emote === 'cool') {
+      // Iconic pixel sunglasses!
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(-2, -25 - walkBob, 10, 4);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(-1, -24 - walkBob, 2, 1);
+      ctx.fillRect(5, -24 - walkBob, 2, 1);
+    } else if (emote === 'love' || emote === 'kiss') {
+      ctx.fillStyle = '#F43F5E';
+      ctx.fillRect(-1, -25 - walkBob, 3, 3);
+      ctx.fillRect(4, -25 - walkBob, 3, 3);
+      ctx.fillStyle = '#FDA4AF';
+      ctx.fillRect(0, -25 - walkBob, 1, 1);
+      ctx.fillRect(5, -25 - walkBob, 1, 1);
+    } else if (emote === 'sleep' || emote === 'fp' || blinking) {
       ctx.fillStyle = '#0F172A';
       ctx.fillRect(-1, -23 - walkBob, 3, 1);
       ctx.fillRect(4, -23 - walkBob, 3, 1);
+    } else if (emote === 'laugh' || emote === 'smile' || emote === 'cheer') {
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(-1, -24 - walkBob, 3, 2);
+      ctx.fillRect(4, -24 - walkBob, 3, 2);
+      // Big happy mouth
+      ctx.fillStyle = '#7F1D1D';
+      ctx.fillRect(0, -20 - walkBob, 6, 2);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(1, -20 - walkBob, 4, 1);
+    } else if (emote === 'wink') {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(-1, -25 - walkBob, 4, 4);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(1, -24 - walkBob, 2, 3);
+      ctx.fillRect(4, -23 - walkBob, 4, 1);
+    } else if (emote === 'cry') {
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(-1, -24 - walkBob, 3, 2);
+      ctx.fillRect(4, -24 - walkBob, 3, 2);
+      // Animated streaming blue tears
+      const tearY = Math.floor((this.elapsedTime * 14) % 4);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(0, -22 - walkBob, 2, 3 + tearY * 0.5);
+      ctx.fillRect(5, -22 - walkBob, 2, 3 + ((tearY + 2) % 4) * 0.5);
+    } else if (emote === 'mad' || emote === 'furious') {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(-1, -24 - walkBob, 4, 3);
+      ctx.fillRect(4, -24 - walkBob, 4, 3);
+      ctx.fillStyle = emote === 'furious' ? '#DC2626' : '#0F172A';
+      ctx.fillRect(1, -23 - walkBob, 2, 2);
+      ctx.fillRect(6, -23 - walkBob, 2, 2);
+      // Angled eyebrows
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(-1, -26 - walkBob, 3, 1);
+      ctx.fillRect(1, -25 - walkBob, 2, 1);
+      ctx.fillRect(5, -26 - walkBob, 3, 1);
+      ctx.fillRect(4, -25 - walkBob, 2, 1);
+    } else if (emote === 'omg') {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(-2, -26 - walkBob, 5, 5);
+      ctx.fillRect(4, -26 - walkBob, 5, 5);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, -24 - walkBob, 2, 2);
+      ctx.fillRect(6, -24 - walkBob, 2, 2);
+      ctx.fillRect(2, -20 - walkBob, 3, 2);
     } else {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(-1, -25 - walkBob, 4, 4);
@@ -2694,17 +3444,59 @@ export class GrowVaultEngine {
       ctx.fillRect(6, -24 - walkBob, 2, 3);
     }
 
-    // Punching Fist Arm
+    // Duct Tape (Mod /mute visual across mouth!)
+    if (this.modFlags.muted) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(-1, -21 - walkBob, 9, 3);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(1, -20 - walkBob, 5, 1);
+    }
+
+    // Punching / Waving / Dancing / Dabbing Arm
     const punchPhase = p.punchTimer > 0 ? Math.sin((p.punchTimer / 0.18) * Math.PI) : 0;
     const armReach = punchPhase * 11;
+    let armY = -15 - walkBob;
+    let armX = 4 + armReach;
+    if (p.punchTimer <= 0) {
+      if (emote === 'wave') {
+        armY = -25 - walkBob + Math.sin(this.elapsedTime * 16) * 2.5;
+        armX = 7;
+      } else if (emote === 'cheer' || emote === 'dance') {
+        armY = -23 - walkBob + Math.sin(this.elapsedTime * 13) * 3;
+        armX = 6;
+        ctx.fillStyle = '#0A1620';
+        ctx.fillRect(-12, -23 - walkBob - Math.sin(this.elapsedTime * 13) * 3, 6, 5);
+        ctx.fillStyle = '#F6C8A0';
+        ctx.fillRect(-11, -22 - walkBob - Math.sin(this.elapsedTime * 13) * 3, 4, 3);
+      } else if (emote === 'dab') {
+        armY = -24 - walkBob;
+        armX = 8;
+        ctx.fillStyle = '#0A1620';
+        ctx.fillRect(-2, -24 - walkBob, 7, 4);
+        ctx.fillStyle = '#F6C8A0';
+        ctx.fillRect(-1, -23 - walkBob, 5, 2);
+      } else if (emote === 'fp') {
+        armY = -24 - walkBob;
+        armX = 2;
+      }
+    }
     ctx.fillStyle = '#0A1620';
-    ctx.fillRect(4 + armReach, -15 - walkBob, 7, 6);
+    ctx.fillRect(armX, armY, 7, 6);
     ctx.fillStyle = '#F6C8A0';
-    ctx.fillRect(5 + armReach, -14 - walkBob, 5, 4);
+    ctx.fillRect(armX + 1, armY + 1, 5, 4);
 
     ctx.restore();
 
-    // Floating Nameplate + Role Tag (hidden during title screen tour so backdrop stays serene)
+    // Moderator /freeze translucent ice block overlay
+    if (this.modFlags.frozen) {
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.42)';
+      ctx.fillRect(p.x - 4, p.y - 6, p.w + 8, p.h + 8);
+      ctx.strokeStyle = '#E0F2FE';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(p.x - 4, p.y - 6, p.w + 8, p.h + 8);
+    }
+
+    // Floating Nameplate + Role Tag + Growtopia Speech / Emote Bubble
     if (this.phase !== 'title') {
       const label = p.role === 'player' ? p.displayName : `[${roleMeta.shortLabel}] ${p.displayName}`;
       const labelY = p.y - (p.role === 'player' ? 10 : 17);
@@ -2715,6 +3507,28 @@ export class GrowVaultEngine {
       ctx.strokeText(label, cx, labelY);
       ctx.fillStyle = roleMeta.nameColor;
       ctx.fillText(label, cx, labelY);
+
+      const emDef = emote ? getEmoteById(emote) : undefined;
+      const bubbleText = this.speechBubbleText || (emDef ? `${emDef.symbol} ${emDef.label}` : '');
+      if (bubbleText) {
+        ctx.font = '700 8.5px "Outfit", sans-serif';
+        const maxW = 148;
+        const measured = Math.min(maxW, ctx.measureText(bubbleText).width);
+        const bw = Math.max(28, measured + 12);
+        const bh = 15;
+        const bx = Math.round(cx - bw * 0.5);
+        const by = Math.round(labelY - 26 - Math.sin(this.elapsedTime * 4) * 1.1);
+        ctx.fillStyle = 'rgba(8, 28, 42, 0.9)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = this.speechBubbleText ? '#7CE2F7' : emDef?.color ?? '#FEF08A';
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(bx, by, bw, bh);
+        // Little bubble pointer tail
+        ctx.fillStyle = 'rgba(8, 28, 42, 0.9)';
+        ctx.fillRect(Math.round(cx - 2), by + bh, 4, 3);
+        ctx.fillStyle = this.speechBubbleText ? '#FFFFFF' : emDef?.color ?? '#FEF08A';
+        ctx.fillText(bubbleText, cx, by + 10.5, maxW);
+      }
     }
   }
 }

@@ -418,16 +418,30 @@ function drawBlockPixels(ctx: CanvasRenderingContext2D, block: BlockDefinition) 
       break;
     }
     case 34: {
-      // Lava
-      px(ctx, 0, 0, s, s, block.baseColor);
-      px(ctx, 0, 0, s, 3, '#FF7A2F');
-      px(ctx, 2, 1, 4, 2, block.detailColor);
-      px(ctx, 10, 1, 3, 2, block.detailColor);
-      px(ctx, 1, 6, 5, 3, block.accentColor);
-      px(ctx, 8, 7, 6, 2, '#FF7A2F');
-      px(ctx, 10, 7, 2, 1, block.detailColor);
-      px(ctx, 3, 12, 6, 2, block.detailColor);
-      px(ctx, 11, 11, 4, 3, block.accentColor);
+      // Magma Lava — rich layered obsidian-crimson crust, orange currents & glowing yellow veins
+      px(ctx, 0, 0, s, s, '#B91C1C');
+      px(ctx, 0, 12, s, 4, '#7F1D1D');
+      // Wavy bubbling molten top crest
+      px(ctx, 0, 0, s, 1, '#450A0A');
+      px(ctx, 0, 1, s, 2, '#EA580C');
+      px(ctx, 1, 1, 4, 1, '#FDE047');
+      px(ctx, 2, 1, 2, 1, '#FEF9C3');
+      px(ctx, 8, 1, 5, 1, '#FB923C');
+      px(ctx, 10, 1, 3, 1, '#FDE047');
+      px(ctx, 0, 3, s, 2, '#DC2626');
+      // Flowing magma ribbons & hot pockets
+      px(ctx, 1, 5, 6, 2, '#F97316');
+      px(ctx, 2, 5, 3, 1, '#FDE047');
+      px(ctx, 9, 4, 5, 3, '#7F1D1D');
+      px(ctx, 10, 5, 3, 1, '#450A0A');
+      px(ctx, 0, 8, 4, 3, '#7F1D1D');
+      px(ctx, 6, 8, 8, 2, '#F97316');
+      px(ctx, 8, 8, 4, 1, '#FEF08A');
+      px(ctx, 2, 11, 5, 2, '#EA580C');
+      px(ctx, 3, 11, 2, 1, '#FDE047');
+      px(ctx, 9, 12, 5, 2, '#450A0A');
+      px(ctx, 11, 14, 4, 1, '#F97316');
+      px(ctx, 1, 14, 3, 1, '#FDE047');
       break;
     }
     case 35: {
@@ -445,13 +459,35 @@ function drawBlockPixels(ctx: CanvasRenderingContext2D, block: BlockDefinition) 
       break;
     }
     case 36: {
-      // Spring Water
-      ctx.fillStyle = 'rgba(46, 168, 220, 0.72)';
-      ctx.fillRect(0, 0, s, s);
-      px(ctx, 0, 0, s, 2, block.detailColor);
-      px(ctx, 2, 5, 5, 1, block.detailColor);
-      px(ctx, 9, 8, 5, 1, block.detailColor);
-      px(ctx, 3, 12, 6, 1, block.accentColor);
+      // Spring Water — high-contrast Growtopia ocean blue with wavy foam crest, caustics & bubbles
+      px(ctx, 0, 0, s, s, '#0284C7');
+      px(ctx, 0, 7, s, 5, '#0369A1');
+      px(ctx, 0, 12, s, 4, '#075985');
+      // Crisp top waterline & bright seafoam waves
+      px(ctx, 0, 0, s, 1, '#0C4A6E');
+      px(ctx, 0, 1, s, 2, '#38BDF8');
+      px(ctx, 1, 1, 4, 1, '#FFFFFF');
+      px(ctx, 5, 2, 3, 1, '#BAE6FD');
+      px(ctx, 9, 1, 5, 1, '#FFFFFF');
+      px(ctx, 14, 2, 2, 1, '#BAE6FD');
+      // Diagonal caustic shimmer waves
+      px(ctx, 2, 5, 5, 1, '#7DD3FC');
+      px(ctx, 3, 6, 3, 1, '#38BDF8');
+      px(ctx, 10, 6, 4, 1, '#BAE6FD');
+      px(ctx, 6, 9, 6, 1, '#38BDF8');
+      px(ctx, 1, 10, 3, 1, '#7DD3FC');
+      px(ctx, 3, 13, 5, 1, '#0284C7');
+      px(ctx, 10, 13, 4, 1, '#38BDF8');
+      // Sparkling rising bubbles
+      px(ctx, 4, 8, 2, 2, '#BAE6FD');
+      px(ctx, 4, 8, 1, 1, '#FFFFFF');
+      px(ctx, 12, 10, 2, 2, '#7DD3FC');
+      px(ctx, 12, 10, 1, 1, '#FFFFFF');
+      px(ctx, 8, 4, 1, 1, '#E0F2FE');
+      // Subtle edge trim so water blocks read clearly in icons & world
+      px(ctx, 0, 0, 1, s, '#0C4A6E');
+      px(ctx, s - 1, 0, 1, s, '#0C4A6E');
+      px(ctx, 0, s - 1, s, 1, '#082F49');
       break;
     }
     case 37: {
@@ -733,6 +769,114 @@ function drawBlockPixels(ctx: CanvasRenderingContext2D, block: BlockDefinition) 
       px(ctx, 0, s - 1, s, 1, 'rgba(0,0,0,0.28)');
       break;
     }
+    case 142: {
+      // Science Station (iconic chemical flask machine)
+      px(ctx, 1, 1, 14, 15, '#0F172A');
+      px(ctx, 2, 11, 12, 4, '#334155');
+      px(ctx, 2, 11, 12, 1, '#94A3B8');
+      px(ctx, 3, 2, 10, 9, '#1E293B');
+      // Bubbling green & cyan vials
+      px(ctx, 4, 4, 3, 6, '#0284C7');
+      px(ctx, 4, 6, 3, 4, '#38BDF8');
+      px(ctx, 5, 5, 1, 1, '#FFFFFF');
+      px(ctx, 9, 3, 3, 7, '#15803D');
+      px(ctx, 9, 5, 3, 5, '#4ADE80');
+      px(ctx, 10, 4, 1, 1, '#FEF08A');
+      px(ctx, 4, 12, 2, 2, '#4ADE80');
+      px(ctx, 7, 12, 2, 2, '#FACC15');
+      px(ctx, 10, 12, 2, 2, '#EF4444');
+      break;
+    }
+    case 144: {
+      // Donation Box
+      px(ctx, 1, 2, 14, 14, '#0F172A');
+      px(ctx, 2, 3, 12, 12, '#D97706');
+      px(ctx, 2, 3, 12, 3, '#FBBF24');
+      px(ctx, 4, 4, 8, 1, '#0F172A'); // drop slot
+      px(ctx, 5, 8, 6, 4, '#FEF08A'); // heart/gift plaque
+      px(ctx, 6, 9, 4, 2, '#EF4444');
+      px(ctx, 2, 13, 12, 2, '#92400E');
+      break;
+    }
+    case 146: {
+      // Magplant 5000 (legendary BFG harvester!)
+      px(ctx, 0, 0, s, s, '#0F172A');
+      px(ctx, 1, 1, 14, 14, '#1E293B');
+      px(ctx, 1, 1, 14, 3, '#10B981');
+      px(ctx, 2, 1, 12, 1, '#A7F3D0');
+      px(ctx, 3, 5, 10, 6, '#022C22');
+      px(ctx, 4, 6, 8, 4, '#34D399');
+      px(ctx, 5, 7, 6, 2, '#38BDF8');
+      px(ctx, 7, 7, 2, 2, '#FFFFFF'); // glowing core
+      px(ctx, 2, 12, 3, 2, '#FACC15');
+      px(ctx, 11, 12, 3, 2, '#FACC15');
+      px(ctx, 6, 12, 4, 2, '#64748B');
+      break;
+    }
+    case 149: {
+      // Growscan 9000
+      px(ctx, 1, 1, 14, 15, '#0F172A');
+      px(ctx, 2, 2, 12, 13, '#334155');
+      px(ctx, 3, 3, 10, 7, '#082F49');
+      px(ctx, 4, 4, 8, 5, '#0EA5E9');
+      px(ctx, 4, 6, 8, 1, '#FEF08A'); // scanline
+      px(ctx, 6, 5, 2, 3, '#E0F2FE');
+      px(ctx, 4, 11, 8, 2, '#1E293B');
+      px(ctx, 5, 11, 2, 2, '#34D399');
+      px(ctx, 9, 11, 2, 2, '#38BDF8');
+      break;
+    }
+    case 150: {
+      // Dice Block (crisp white casino die showing 5 pips)
+      px(ctx, 0, 0, s, s, '#0F172A');
+      px(ctx, 1, 1, 14, 14, '#CBD5E1');
+      px(ctx, 1, 1, 13, 13, '#F8FAFC');
+      px(ctx, 2, 2, 11, 2, '#FFFFFF');
+      px(ctx, 3, 3, 3, 3, '#0F172A');
+      px(ctx, 10, 3, 3, 3, '#0F172A');
+      px(ctx, 6, 6, 4, 4, '#DC2626');
+      px(ctx, 3, 10, 3, 3, '#0F172A');
+      px(ctx, 10, 10, 3, 3, '#0F172A');
+      break;
+    }
+    case 151: {
+      // Roulette Wheel
+      px(ctx, 0, 0, s, s, '#0F172A');
+      px(ctx, 1, 1, 14, 14, '#14532D');
+      px(ctx, 2, 2, 12, 12, '#B45309');
+      px(ctx, 3, 3, 10, 10, '#DC2626');
+      px(ctx, 3, 3, 5, 5, '#0F172A');
+      px(ctx, 8, 8, 5, 5, '#0F172A');
+      px(ctx, 6, 6, 4, 4, '#FACC15');
+      px(ctx, 7, 7, 2, 2, '#FEF08A');
+      px(ctx, 7, 2, 2, 2, '#FFFFFF'); // pointer ball
+      break;
+    }
+    case 152: {
+      // Piano Note Block
+      px(ctx, 0, 0, s, s, '#0F172A');
+      px(ctx, 1, 1, 14, 14, '#F8FAFC');
+      px(ctx, 1, 1, 14, 3, '#38BDF8');
+      px(ctx, 4, 4, 2, 7, '#0F172A');
+      px(ctx, 8, 4, 2, 7, '#0F172A');
+      px(ctx, 12, 4, 2, 7, '#0F172A');
+      px(ctx, 5, 12, 1, 3, '#94A3B8');
+      px(ctx, 9, 12, 1, 3, '#94A3B8');
+      break;
+    }
+    case 154: {
+      // Heart Monitor
+      px(ctx, 1, 2, 14, 12, '#0F172A');
+      px(ctx, 2, 3, 12, 10, '#064E3B');
+      px(ctx, 2, 8, 3, 1, '#34D399');
+      px(ctx, 5, 6, 1, 3, '#34D399');
+      px(ctx, 6, 4, 1, 6, '#6EE7B7');
+      px(ctx, 7, 8, 1, 3, '#34D399');
+      px(ctx, 8, 7, 2, 2, '#34D399');
+      px(ctx, 10, 8, 4, 1, '#34D399');
+      px(ctx, 11, 4, 2, 2, '#EF4444');
+      break;
+    }
     default: {
       // Rich textured procedural pixel art by block.spriteStyle (never a flat box!)
       const st = block.spriteStyle;
@@ -880,11 +1024,19 @@ function drawBlockPixels(ctx: CanvasRenderingContext2D, block: BlockDefinition) 
         break;
       }
       if (st === 'liquid') {
-        px(ctx, 0, 2, s, 14, block.baseColor);
-        px(ctx, 0, 2, s, 2, block.detailColor);
-        px(ctx, 2, 6, 5, 2, block.accentColor);
-        px(ctx, 9, 9, 5, 2, block.detailColor);
-        px(ctx, 4, 12, 4, 2, block.accentColor);
+        px(ctx, 0, 0, s, s, block.baseColor);
+        px(ctx, 0, 10, s, 6, block.accentColor);
+        px(ctx, 0, 0, s, 1, '#1A2E05');
+        px(ctx, 0, 1, s, 2, block.detailColor);
+        px(ctx, 1, 1, 4, 1, '#FFFFFF');
+        px(ctx, 9, 1, 4, 1, '#FFFFFF');
+        px(ctx, 2, 5, 5, 2, block.accentColor);
+        px(ctx, 9, 6, 5, 1, block.detailColor);
+        px(ctx, 5, 9, 4, 2, block.detailColor);
+        px(ctx, 6, 9, 1, 1, '#FFFFFF');
+        px(ctx, 11, 12, 2, 2, block.detailColor);
+        px(ctx, 2, 13, 5, 1, block.baseColor);
+        px(ctx, 0, s - 1, s, 1, '#1A2E05');
         break;
       }
       if (st === 'plank' || st === 'stripes') {

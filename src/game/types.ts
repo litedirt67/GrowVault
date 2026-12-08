@@ -82,6 +82,39 @@ export interface PlayerActor {
   avatarColor: string;
 }
 
+export type EmoteId =
+  | 'smile'
+  | 'mad'
+  | 'cry'
+  | 'laugh'
+  | 'dance'
+  | 'wave'
+  | 'love'
+  | 'sleep'
+  | 'yes'
+  | 'no'
+  | 'wink'
+  | 'troll'
+  | 'fp'
+  | 'shrug'
+  | 'cheer'
+  | 'cool'
+  | 'omg'
+  | 'kiss'
+  | 'dab'
+  | 'furious'
+  | 'afk';
+
+export interface PlayerModFlags {
+  fly: boolean;
+  ghost: boolean;
+  invis: boolean;
+  frozen: boolean;
+  muted: boolean;
+  cursed: boolean;
+  speedMult: number;
+}
+
 export interface NearbyDoorInfo {
   tx: number;
   ty: number;
@@ -104,6 +137,9 @@ export interface HudSnapshot {
   blocksPlaced: number;
   nearbyDoor?: NearbyDoorInfo | null;
   activeLockCount?: number;
+  activeEmote?: EmoteId | null;
+  modFlags?: PlayerModFlags;
+  inWater?: boolean;
 }
 
 export interface WorldSummary {

@@ -122,6 +122,34 @@ export const SHOP_OFFERS: readonly ShopOffer[] = [
       { blockId: 63, count: 1 },
     ],
   },
+  {
+    id: 'bfg_tech_pack',
+    name: 'Magplant & Lab Pack',
+    category: 'luxury',
+    costGems: 420,
+    iconBlockId: 146,
+    description: 'Paket pro Growtopia: Magplant 5000, Science Station, Growscan 9000 & Donation Box.',
+    grants: [
+      { blockId: 146, count: 1 },
+      { blockId: 142, count: 3 },
+      { blockId: 149, count: 1 },
+      { blockId: 144, count: 2 },
+    ],
+  },
+  {
+    id: 'party_game_pack',
+    name: 'Dice & Music Pack',
+    category: 'packs',
+    costGems: 155,
+    iconBlockId: 150,
+    description: 'Blok interaktif: Dice Block (1–6), Roulette Wheel (0–36), Piano Note & Heart Monitor.',
+    grants: [
+      { blockId: 150, count: 4 },
+      { blockId: 151, count: 2 },
+      { blockId: 152, count: 8 },
+      { blockId: 154, count: 2 },
+    ],
+  },
 ];
 
 export interface ShopPurchaseResult {

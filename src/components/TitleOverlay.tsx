@@ -39,7 +39,7 @@ export function TitleOverlay({
             <rect x="5" y="32" width="34" height="5" fill="#B8770A" />
             <rect x="18" y="22" width="8" height="7" fill="#08141C" />
             <rect x="19" y="23" width="6" height="5" fill="#38BDF8" />
-            {/* Crafted V2.01 emerald plate */}
+            {/* Crafted V2.02 emerald plate */}
             <g transform="translate(48, 14)">
               <rect x="0" y="0" width="64" height="24" rx="4" fill="#08141C" />
               <rect x="3" y="3" width="58" height="18" rx="2" fill="#10B981" />
@@ -55,7 +55,7 @@ export function TitleOverlay({
                 fill="#06221A"
                 aria-hidden="true"
               >
-                V2.01
+                V2.02
               </text>
             </g>
           </g>

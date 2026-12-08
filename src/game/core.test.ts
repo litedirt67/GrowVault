@@ -32,9 +32,9 @@ import {
   unpackBackpackFromFirestore,
   withdrawFromVault,
 } from './inventory';
-import { canEditWorld, canGiveItems, hasMinRole } from './roles';
-import { parseAndExecuteCommand } from './commands';
-import { stepPlayerPhysics, TILE_SIZE } from './physics';
+import { canEditWorld, canGiveItems, canModerate, hasMinRole } from './roles';
+import { EMOTE_CATALOG, findEmoteCommand, parseAndExecuteCommand } from './commands';
+import { COYOTE_DURATION, doesPlayerTouchDrop, JUMP_BUFFER_DURATION, stepPlayerPhysics, TILE_SIZE } from './physics';
 import { buyShopOffer, convertLockCurrency, evaluatePasswordStrength } from './shop';
 import {
   advanceComboStreak,
@@ -63,19 +63,23 @@ import { parseDoorDestination } from './doors';
 import { computeTreeGrowDurationMs, trySpliceTree } from './farming';
 import type { PlayerActor } from './types';
 
-test('block asset folders have unique IDs and O(1) lookup integrity (V2.01 = 122 blocks + 110 seeds = 232 items)', () => {
+test('block asset folders have unique IDs and O(1) lookup integrity (V2.02 = 150 blocks + 138 seeds = 288 items)', () => {
   const allowedFolders = new Set(['terrain', 'buildings', 'locks', 'nature', 'backgrounds']);
   assert.equal(BLOCK_FOLDERS.length, 5);
-  assert.equal(ALL_BLOCKS.length, 122);
-  assert.equal(ALL_SEEDS.length, 110);
-  assert.equal(ALL_ITEMS.length, 232);
+  assert.equal(ALL_BLOCKS.length, 150);
+  assert.equal(ALL_SEEDS.length, 138);
+  assert.equal(ALL_ITEMS.length, 288);
   assert.equal(BLOCK_BY_ID.size, ALL_ITEMS.length);
   for (const item of ALL_ITEMS) {
     assert.ok(item.id >= 1 && item.id <= 9999, `Item ID out of Firestore bounds: ${item.id}`);
     assert.ok(allowedFolders.has(item.folder), `Unexpected folder for #${item.id}: ${item.folder}`);
   }
-  for (const id of [50, 51, 52, 53, 54, 55, 56, 57, 60, 61, 62, 63, 76, 77, 78, 85, 86, 90, 115, 1001, 1076, 1077]) {
-    assert.ok(BLOCK_BY_ID.has(id), `Expected V2.01 item #${id}`);
+  for (const id of [
+    50, 51, 52, 53, 54, 55, 56, 57, 60, 61, 62, 63, 76, 77, 78, 85, 86, 90, 115,
+    137, 142, 144, 146, 149, 150, 151, 152, 154, 155, 156, 163, 164,
+    1001, 1076, 1077, 1146, 1150, 1164,
+  ]) {
+    assert.ok(BLOCK_BY_ID.has(id), `Expected V2.02 item #${id}`);
   }
 });
 
@@ -583,4 +587,312 @@ test('V2.01 Growtopia tree splicing, universal harvest yields, and door destinat
   assert.deepEqual(parseDoorDestination('buywl'), { kind: 'world', worldName: 'BUYWL' });
   assert.deepEqual(parseDoorDestination('farm:top'), { kind: 'world', worldName: 'FARM', targetId: 'TOP' });
 });
+
+test('V2.02 physics: hold-to-jump, buffered tap jump, coyote window, and mod fly/ghost/frozen/speedMult', () => {
+  assert.ok(COYOTE_DURATION >= 0.14);
+  assert.ok(JUMP_BUFFER_DURATION >= 0.17);
+
+  const world = generateWorld('START', 'u1', 'Tester');
+  const makePlayer = (): PlayerActor => ({
+    x: world.spawnX * TILE_SIZE + 5,
+    y: (world.spawnY - 1) * TILE_SIZE,
+    vx: 0,
+    vy: 0,
+    w: 22,
+    h: 28,
+    facing: 1,
+    grounded: false,
+    inWater: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDist: 0,
+    scaleX: 1,
+    scaleY: 1,
+    punchTimer: 0,
+    punchAngle: 0,
+    hurtTimer: 0,
+    displayName: 'Tester',
+    role: 'moderator',
+    avatarColor: '#2563EB',
+  });
+  const idle = { left: false, right: false, down: false, jumpHeld: false, jumpJustPressed: false, jumpJustReleased: false };
+
+  // Settle on ground, then hold-to-jump (jumpHeld=true WITHOUT jumpJustPressed) auto-hops!
+  const p = makePlayer();
+  for (let i = 0; i < 60; i++) stepPlayerPhysics(p, world, idle, 1 / 60);
+  assert.equal(p.grounded, true);
+  const autoHop = stepPlayerPhysics(p, world, { ...idle, jumpHeld: true }, 1 / 60);
+  assert.equal(autoHop.jumped, true);
+  assert.ok(p.vy < -400);
+
+  // Frozen halts horizontal movement and blocks jump
+  const pf = makePlayer();
+  for (let i = 0; i < 60; i++) stepPlayerPhysics(pf, world, idle, 1 / 60);
+  const startX = pf.x;
+  const fEv = stepPlayerPhysics(pf, world, { ...idle, right: true, jumpHeld: true, jumpJustPressed: true, frozen: true }, 1 / 60);
+  assert.equal(fEv.jumped, false);
+  assert.equal(pf.x, startX);
+
+  // Fly moves upwards while holding jump
+  const pfly = makePlayer();
+  const flyY0 = pfly.y;
+  for (let i = 0; i < 15; i++) {
+    stepPlayerPhysics(pfly, world, { ...idle, jumpHeld: true, fly: true }, 1 / 60);
+  }
+  assert.ok(pfly.y < flyY0 - 40, 'Fly mode should climb upward smoothly');
+
+  // Ghost noclips directly through a solid wall column
+  const pghost = makePlayer();
+  const wallTx = world.spawnX + 1;
+  world.fg[(world.spawnY - 1) * world.width + wallTx] = 11; // Solid Brick
+  const gx0 = pghost.x;
+  for (let i = 0; i < 20; i++) {
+    stepPlayerPhysics(pghost, world, { ...idle, right: true, ghost: true }, 1 / 60);
+  }
+  assert.ok(pghost.x > gx0 + TILE_SIZE * 1.5, 'Ghost mode should noclip through solid blocks');
+
+  // speedMult accelerates player faster than baseline
+  const pNorm = makePlayer();
+  const pFast = makePlayer();
+  for (let i = 0; i < 60; i++) {
+    stepPlayerPhysics(pNorm, world, idle, 1 / 60);
+    stepPlayerPhysics(pFast, world, idle, 1 / 60);
+  }
+  for (let i = 0; i < 10; i++) {
+    stepPlayerPhysics(pNorm, world, { ...idle, left: true, speedMult: 1 }, 1 / 60);
+    stepPlayerPhysics(pFast, world, { ...idle, left: true, speedMult: 2.2 }, 1 / 60);
+  }
+  assert.ok(Math.abs(pFast.vx) > Math.abs(pNorm.vx) * 1.4, 'speedMult should raise walk velocity');
+});
+
+test('V2.02 21 animated Growtopia emotes and command aliases', () => {
+  assert.equal(EMOTE_CATALOG.length, 21);
+  const ctx = {
+    actorName: 'raihanvgt',
+    actorId: 'u1',
+    role: 'player' as const,
+    worldName: 'START',
+    worldOwnerId: 'u1',
+    worldWidth: 64,
+    worldHeight: 36,
+    gems: 500,
+  };
+
+  for (const em of EMOTE_CATALOG) {
+    assert.equal(findEmoteCommand(em.cmd)?.id, em.id);
+    const res = parseAndExecuteCommand(`/${em.cmd}`, ctx);
+    assert.equal(res.ok, true, `Emote /${em.cmd} should succeed`);
+    assert.equal(res.effect.type, 'emote');
+    if (res.effect.type === 'emote') {
+      assert.equal(res.effect.emote, em.id);
+    }
+  }
+
+  // Aliases & optional inline speech text
+  const lol = parseAndExecuteCommand('/lol wkwk mantap', ctx);
+  assert.equal(lol.ok, true);
+  assert.deepEqual(lol.effect, { type: 'emote', emote: 'laugh', speech: 'wkwk mantap' });
+
+  const sad = parseAndExecuteCommand('/sad', ctx);
+  assert.equal(sad.ok, true);
+  assert.equal(sad.effect.type, 'emote');
+  if (sad.effect.type === 'emote') assert.equal(sad.effect.emote, 'cry');
+
+  const list = parseAndExecuteCommand('/emotes', ctx);
+  assert.equal(list.ok, true);
+  assert.ok(list.lines.some((l) => l.includes('/dance') || l.includes('21')));
+});
+
+test('V2.02 expanded player utility, VIP, moderator, admin, and owner commands + RBAC', () => {
+  assert.equal(canModerate('player'), false);
+  assert.equal(canModerate('vip'), false);
+  assert.equal(canModerate('moderator'), true);
+  assert.equal(canModerate('admin'), true);
+  assert.equal(canModerate('owner'), true);
+
+  const base = {
+    actorName: 'raihanvgt',
+    actorId: 'u1',
+    worldName: 'START',
+    worldOwnerId: 'u1',
+    worldWidth: 64,
+    worldHeight: 36,
+    gems: 500,
+  };
+  const asPlayer = { ...base, role: 'player' as const };
+  const asVip = { ...base, role: 'vip' as const };
+  const asMod = { ...base, role: 'moderator' as const };
+  const asAdmin = { ...base, role: 'admin' as const };
+  const asOwner = { ...base, role: 'owner' as const };
+
+  // Player utilities
+  const findRes = parseAndExecuteCommand('/find magplant', asPlayer);
+  assert.equal(findRes.ok, true);
+  assert.ok(findRes.lines.some((l) => l.includes('146') && l.toLowerCase().includes('magplant')));
+
+  const recipeRes = parseAndExecuteCommand('/recipe magplant', asPlayer);
+  assert.equal(recipeRes.ok, true);
+
+  const rollRes = parseAndExecuteCommand('/roll 20', asPlayer);
+  assert.equal(rollRes.ok, true);
+
+  const sbRes = parseAndExecuteCommand('/sb Halo dunia!', asPlayer);
+  assert.equal(sbRes.ok, true);
+  assert.deepEqual(sbRes.effect, { type: 'broadcast', scope: 'sb', text: 'Halo dunia!' });
+
+  // VIP commands blocked for player
+  assert.equal(parseAndExecuteCommand('/nick ProFarmer', asPlayer).ok, false);
+  assert.equal(parseAndExecuteCommand('/nick ProFarmer', asVip).ok, true);
+
+  // Moderator commands blocked for VIP, allowed for Moderator
+  for (const cmd of ['/fly', '/ghost', '/invis', '/mute bob 5 spam', '/freeze bob', '/ipban 10.0.0.9']) {
+    assert.equal(parseAndExecuteCommand(cmd, asVip).ok, false, `VIP must not run ${cmd}`);
+    assert.equal(parseAndExecuteCommand(cmd, asMod).ok, true, `Moderator should run ${cmd}`);
+  }
+  assert.deepEqual(parseAndExecuteCommand('/fly', asMod).effect, { type: 'toggle_mod_flag', flag: 'fly' });
+  assert.deepEqual(parseAndExecuteCommand('/ghost', asMod).effect, { type: 'toggle_mod_flag', flag: 'ghost' });
+  assert.deepEqual(parseAndExecuteCommand('/ipban 10.0.0.9', asMod).effect, { type: 'ipban', ip: '10.0.0.9', banned: true });
+
+  // Admin commands blocked for Moderator, allowed for Admin
+  for (const cmd of ['/growall', '/speed 2', '/cleardrops']) {
+    assert.equal(parseAndExecuteCommand(cmd, asMod).ok, false, `Mod must not run ${cmd}`);
+    assert.equal(parseAndExecuteCommand(cmd, asAdmin).ok, true, `Admin should run ${cmd}`);
+  }
+  assert.deepEqual(parseAndExecuteCommand('/speed 2', asAdmin).effect, { type: 'set_speed', multiplier: 2 });
+
+  // Owner commands blocked for Admin, allowed for Owner
+  assert.equal(parseAndExecuteCommand('/servermsg Maintenance', asAdmin).ok, false);
+  assert.deepEqual(parseAndExecuteCommand('/servermsg Maintenance', asOwner).effect, {
+    type: 'broadcast',
+    scope: 'server',
+    text: 'Maintenance',
+  });
+  assert.equal(parseAndExecuteCommand('/unlockall', asAdmin).ok, false);
+  assert.deepEqual(parseAndExecuteCommand('/unlockall', asOwner).effect, { type: 'unlockall' });
+});
+
+test('4-way lava/acid hazard blocks pass-through from left, right, top, and bottom', () => {
+  const world = generateWorld('START', 'u1', 'Tester');
+  const makeP = (x: number, y: number): PlayerActor => ({
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    w: 22,
+    h: 28,
+    facing: 1,
+    grounded: true,
+    inWater: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDist: 0,
+    scaleX: 1,
+    scaleY: 1,
+    punchTimer: 0,
+    punchAngle: 0,
+    hurtTimer: 0,
+    displayName: 'Tester',
+    role: 'player',
+    avatarColor: '#2563EB',
+  });
+  const idle = { left: false, right: false, down: false, jumpHeld: false, jumpJustPressed: false, jumpJustReleased: false };
+
+  // Place Magma Lava (#34) on ground level to the right of spawn
+  const lavaTx = 33;
+  const lavaTy = 17;
+  world.fg[lavaTy * world.width + lavaTx] = 34;
+
+  // Walking RIGHT into lava must bounce back and NEVER enter lava tile
+  const pRight = makeP(lavaTx * TILE_SIZE - 24, lavaTy * TILE_SIZE + 4);
+  pRight.vx = 200;
+  const evR = stepPlayerPhysics(pRight, world, { ...idle, right: true }, 1 / 60);
+  assert.equal(evR.lavaHit, true);
+  assert.ok(pRight.x + pRight.w <= lavaTx * TILE_SIZE, 'Player must not clip right into lava');
+  assert.ok(pRight.vx < 0, 'Player must be knocked back left from lava');
+
+  // Walking LEFT into Acid Pool (#117) must bounce back right
+  world.fg[lavaTy * world.width + lavaTx] = 117;
+  const pLeft = makeP((lavaTx + 1) * TILE_SIZE + 1, lavaTy * TILE_SIZE + 4);
+  pLeft.vx = -200;
+  const evL = stepPlayerPhysics(pLeft, world, { ...idle, left: true }, 1 / 60);
+  assert.equal(evL.lavaHit, true);
+  assert.ok(pLeft.x >= (lavaTx + 1) * TILE_SIZE, 'Player must not clip left into acid');
+  assert.ok(pLeft.vx > 0, 'Player must be knocked back right from acid');
+
+  // Jumping UP into overhead lava must push downward & trigger lavaHit
+  world.fg[15 * world.width + 31] = 34;
+  const pUp = makeP(31 * TILE_SIZE + 4, 16 * TILE_SIZE + 1);
+  pUp.grounded = false;
+  pUp.vy = -420;
+  const evU = stepPlayerPhysics(pUp, world, idle, 1 / 60);
+  assert.equal(evU.lavaHit, true);
+  assert.ok(pUp.vy > 0, 'Overhead lava must push player downward');
+});
+
+test('water full-body detection triggers splash drag, buoyancy cap, and ghost moves downward through ground', () => {
+  const world = generateWorld('START', 'u1', 'Tester');
+  // Pond at x=3..6, y=18 in START
+  const p: PlayerActor = {
+    x: 4 * TILE_SIZE + 5,
+    y: 17 * TILE_SIZE + 6,
+    vx: 0,
+    vy: 500,
+    w: 22,
+    h: 28,
+    facing: 1,
+    grounded: false,
+    inWater: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDist: 0,
+    scaleX: 1,
+    scaleY: 1,
+    punchTimer: 0,
+    punchAngle: 0,
+    hurtTimer: 0,
+    displayName: 'Tester',
+    role: 'moderator',
+    avatarColor: '#2563EB',
+  };
+  const idle = { left: false, right: false, down: false, jumpHeld: false, jumpJustPressed: false, jumpJustReleased: false };
+
+  const ev = stepPlayerPhysics(p, world, idle, 1 / 60);
+  assert.equal(p.inWater, true);
+  assert.equal(ev.waterSplash, true);
+  assert.ok(p.vy <= 120, `Water entry drag should cushion fall speed, got ${p.vy}`);
+
+  // Ghost mode moves DOWN cleanly through solid dirt & bedrock
+  const pg: PlayerActor = { ...p, x: 32 * TILE_SIZE + 4, y: 17 * TILE_SIZE, vx: 0, vy: 0, inWater: false };
+  const startY = pg.y;
+  for (let i = 0; i < 30; i++) {
+    stepPlayerPhysics(pg, world, { ...idle, down: true, ghost: true }, 1 / 60);
+  }
+  assert.ok(pg.y > startY + TILE_SIZE * 3, `Ghost with down=true must descend through solid ground, delta=${pg.y - startY}`);
+
+  // Locked private door callback blocks horizontal walk, while unlocked passes cleanly
+  const pd: PlayerActor = { ...p, x: 27 * TILE_SIZE + 9, y: 17 * TILE_SIZE + 4, vx: 180, vy: 0, grounded: true, inWater: false };
+  stepPlayerPhysics(pd, world, { ...idle, right: true, isTileBlocked: (tx, ty) => tx === 28 && ty === 17 }, 1 / 60);
+  assert.ok(pd.x + pd.w <= 28 * TILE_SIZE, 'Locked private door must block unauthorized player');
+
+  const pdOpen: PlayerActor = { ...p, x: 27 * TILE_SIZE + 9, y: 17 * TILE_SIZE + 4, vx: 180, vy: 0, grounded: true, inWater: false };
+  stepPlayerPhysics(pdOpen, world, { ...idle, right: true, isTileBlocked: () => false }, 1 / 60);
+  assert.ok(pdOpen.x + pdOpen.w > 28 * TILE_SIZE, 'Open/authorized door must allow player through');
+});
+
+test('direct hitbox drop collection: never collects before character physically touches item', () => {
+  const player = { x: 100, y: 100, w: 22, h: 28 }; // x: 100..122, y: 100..128
+  // Drop 1 tile away (32px to the right of player right edge) -> NOT touching!
+  assert.equal(doesPlayerTouchDrop(player, 154, 114, 'block'), false);
+  assert.equal(doesPlayerTouchDrop(player, 154, 114, 'gem'), false);
+  // Drop nearby (12px gap from player edge — old magnet would have vacuumed this!) -> NOT touching!
+  assert.equal(doesPlayerTouchDrop(player, 134, 114, 'block'), false);
+  assert.equal(doesPlayerTouchDrop(player, 134, 114, 'gem'), false);
+  // Drop touching right edge of player hitbox -> COLLECTS!
+  assert.equal(doesPlayerTouchDrop(player, 127, 114, 'block'), true);
+  assert.equal(doesPlayerTouchDrop(player, 126, 114, 'gem'), true);
+  // Drop centered inside player hitbox -> COLLECTS!
+  assert.equal(doesPlayerTouchDrop(player, 111, 114, 'block'), true);
+});
+
+
 

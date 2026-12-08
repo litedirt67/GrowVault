@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowDown,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -30,7 +31,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { getBlock, isSeedId } from '../assets/blocks/index';
-import { COMMAND_LIST } from '../game/commands';
+import { COMMAND_LIST, EMOTE_CATALOG } from '../game/commands';
 import { MAX_BACKPACK_SLOTS } from '../game/inventory';
 import { ROLE_META } from '../game/roles';
 import type { ChatMessage, HudSnapshot, InventorySlot, Role, ToolMode } from '../game/types';
@@ -70,7 +71,8 @@ interface HudOverlayProps {
   showMinimap: boolean;
   onToggleMinimap: () => void;
   onRenderMinimap: (canvas: HTMLCanvasElement) => void;
-  onTouchChange: (patch: { left?: boolean; right?: boolean; jump?: boolean; action?: boolean }) => void;
+  onTouchChange: (patch: { left?: boolean; right?: boolean; jump?: boolean; down?: boolean; action?: boolean }) => void;
+  broadcastBanner?: { scope: 'sb' | 'mod' | 'server'; sender: string; text: string } | null;
 }
 
 interface TouchButtonProps {
@@ -83,8 +85,9 @@ interface TouchButtonProps {
 }
 
 /**
- * Multi-touch safe pointer button using per-button pointerId capture so players can
- * hold Run + Jump + Punch simultaneously on portrait & landscape phones without stuck keys.
+ * Multi-touch safe pointer button with ref-stabilized callback (NEVER resets on HUD re-renders!)
+ * and window-level pointerup/cancel/blur release so Run + Jump + Punch work simultaneously
+ * with zero delay or dropped holds.
  */
 function MultiTouchButton({
   label,
@@ -95,23 +98,40 @@ function MultiTouchButton({
   children,
 }: TouchButtonProps) {
   const activePointerId = useRef<number | null>(null);
+  const cbRef = useRef(onActiveChange);
+  cbRef.current = onActiveChange;
   const [pressed, setPressed] = useState(false);
+
+  const forceRelease = useRef(() => {
+    if (activePointerId.current === null) return;
+    activePointerId.current = null;
+    setPressed(false);
+    cbRef.current(false);
+  });
+
+  useEffect(() => {
+    const onWinUp = (e: PointerEvent) => {
+      if (activePointerId.current === e.pointerId) {
+        forceRelease.current();
+      }
+    };
+    const onBlur = () => forceRelease.current();
+    window.addEventListener('pointerup', onWinUp, true);
+    window.addEventListener('pointercancel', onWinUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointerup', onWinUp, true);
+      window.removeEventListener('pointercancel', onWinUp, true);
+      window.removeEventListener('blur', onBlur);
+      forceRelease.current();
+    };
+  }, []);
 
   const release = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (activePointerId.current !== e.pointerId) return;
-    activePointerId.current = null;
-    setPressed(false);
-    onActiveChange(false);
+    e.stopPropagation();
+    forceRelease.current();
   };
-
-  useEffect(() => {
-    return () => {
-      if (activePointerId.current !== null) {
-        activePointerId.current = null;
-        onActiveChange(false);
-      }
-    };
-  }, [onActiveChange]);
 
   const accentClass =
     accent === 'orange'
@@ -128,28 +148,178 @@ function MultiTouchButton({
       data-active={pressed ? 'true' : 'false'}
       aria-label={label}
       onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (activePointerId.current !== null) return;
+        if (activePointerId.current !== null && activePointerId.current !== e.pointerId) return;
         activePointerId.current = e.pointerId;
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore in synthetic test environments
+          // Ignore in synthetic environments
         }
         setPressed(true);
-        onActiveChange(true);
+        cbRef.current(true);
       }}
       onPointerUp={release}
       onPointerCancel={release}
-      onLostPointerCapture={release}
       className={`${accentClass} ${sizeClass} rounded-xl flex items-center justify-center cursor-pointer select-none touch-none ${
         pressed ? 'scale-95 brightness-110' : ''
       }`}
+      style={{ WebkitTapHighlightColor: 'transparent', WebkitUserSelect: 'none' }}
     >
       {children}
     </button>
+  );
+}
+
+interface GrowtopiaWalkPadProps {
+  sizeClass: string;
+  onDirectionChange: (dir: -1 | 0 | 1) => void;
+}
+
+/**
+ * Growtopia-authentic continuous Left/Right touch D-Pad:
+ * - Press & hold Left or Right reliably across HUD re-renders (never drops input!).
+ * - Slide your thumb seamlessly between ◀ and ▶ without lifting your finger!
+ * - Also supports two-finger quick direction override.
+ */
+function GrowtopiaWalkPad({ sizeClass, onDirectionChange }: GrowtopiaWalkPadProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const pointersRef = useRef<Map<number, -1 | 1>>(new Map());
+  const lastDirRef = useRef<-1 | 0 | 1>(0);
+  const cbRef = useRef(onDirectionChange);
+  cbRef.current = onDirectionChange;
+  const [dirState, setDirState] = useState<-1 | 0 | 1>(0);
+
+  const commitDir = (next: -1 | 0 | 1) => {
+    if (lastDirRef.current === next) return;
+    lastDirRef.current = next;
+    setDirState(next);
+    cbRef.current(next);
+  };
+
+  const resolveDirFromX = (clientX: number, fallback: -1 | 1): -1 | 1 => {
+    const el = containerRef.current;
+    if (!el) return fallback;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return fallback;
+    return clientX < rect.left + rect.width * 0.5 ? -1 : 1;
+  };
+
+  const recomputeFromMap = () => {
+    if (pointersRef.current.size === 0) {
+      commitDir(0);
+      return;
+    }
+    // Use the most recently active pointer direction (snappy Growtopia turnaround)
+    let latest: -1 | 1 = 1;
+    for (const val of pointersRef.current.values()) {
+      latest = val;
+    }
+    commitDir(latest);
+  };
+
+  useEffect(() => {
+    const onWinUp = (e: PointerEvent) => {
+      if (pointersRef.current.delete(e.pointerId)) {
+        recomputeFromMap();
+      }
+    };
+    const onBlur = () => {
+      if (pointersRef.current.size > 0 || lastDirRef.current !== 0) {
+        pointersRef.current.clear();
+        commitDir(0);
+      }
+    };
+    window.addEventListener('pointerup', onWinUp, true);
+    window.addEventListener('pointercancel', onWinUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointerup', onWinUp, true);
+      window.removeEventListener('pointercancel', onWinUp, true);
+      window.removeEventListener('blur', onBlur);
+      pointersRef.current.clear();
+      if (lastDirRef.current !== 0) {
+        lastDirRef.current = 0;
+        cbRef.current(0);
+      }
+    };
+  }, []);
+
+  const handlePadDown = (e: React.PointerEvent<HTMLDivElement>, hint?: -1 | 1) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const d = hint ?? resolveDirFromX(e.clientX, -1);
+    pointersRef.current.set(e.pointerId, d);
+    try {
+      containerRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore in synthetic environments
+    }
+    commitDir(d);
+  };
+
+  const handlePadMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const prev = pointersRef.current.get(e.pointerId) ?? -1;
+    const next = resolveDirFromX(e.clientX, prev);
+    if (next !== prev) {
+      pointersRef.current.set(e.pointerId, next);
+      recomputeFromMap();
+    }
+  };
+
+  const handlePadUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    e.stopPropagation();
+    pointersRef.current.delete(e.pointerId);
+    recomputeFromMap();
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="touch-left-cluster"
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      onPointerDown={(e) => handlePadDown(e)}
+      onPointerMove={handlePadMove}
+      onPointerUp={handlePadUp}
+      onPointerCancel={handlePadUp}
+      className="fixed bottom-2.5 left-2.5 z-10 pointer-events-auto flex items-center gap-2 touch-none select-none"
+      style={{ WebkitTapHighlightColor: 'transparent', WebkitUserSelect: 'none' }}
+    >
+      <button
+        type="button"
+        tabIndex={-1}
+        data-testid="touch-left"
+        data-active={dirState === -1 ? 'true' : 'false'}
+        aria-label="Gerak Kiri"
+        onPointerDown={(e) => handlePadDown(e as unknown as React.PointerEvent<HTMLDivElement>, -1)}
+        className={`gt-touch-btn ${sizeClass} rounded-xl flex items-center justify-center cursor-pointer select-none touch-none ${
+          dirState === -1 ? 'scale-95 brightness-125' : ''
+        }`}
+      >
+        <ArrowLeft className="w-6 h-6 pointer-events-none" />
+      </button>
+      <button
+        type="button"
+        tabIndex={-1}
+        data-testid="touch-right"
+        data-active={dirState === 1 ? 'true' : 'false'}
+        aria-label="Gerak Kanan"
+        onPointerDown={(e) => handlePadDown(e as unknown as React.PointerEvent<HTMLDivElement>, 1)}
+        className={`gt-touch-btn ${sizeClass} rounded-xl flex items-center justify-center cursor-pointer select-none touch-none ${
+          dirState === 1 ? 'scale-95 brightness-125' : ''
+        }`}
+      >
+        <ArrowRight className="w-6 h-6 pointer-events-none" />
+      </button>
+    </div>
   );
 }
 
@@ -193,6 +363,7 @@ export function HudOverlay({
   onToggleMinimap,
   onRenderMinimap,
   onTouchChange,
+  broadcastBanner,
 }: HudOverlayProps) {
   const [draft, setDraft] = useState('');
   const [drawerFilter, setDrawerFilter] = useState<DrawerFilter>('all');
@@ -218,12 +389,15 @@ export function HudOverlay({
   const autoTouch = vp.coarse || vp.w <= 1024 || isShortLandscape;
   const showTouchControls = manualTouch !== null ? manualTouch : autoTouch;
 
-  // Release any held touch buttons if touch overlay hides or drawer opens
+  const touchCbRef = useRef(onTouchChange);
+  touchCbRef.current = onTouchChange;
+
+  // Release any held touch buttons ONLY when touch overlay actually hides or drawer opens
   useEffect(() => {
     if (!showTouchControls || inventoryExpanded) {
-      onTouchChange({ left: false, right: false, jump: false, action: false });
+      touchCbRef.current({ left: false, right: false, jump: false, down: false, action: false });
     }
-  }, [showTouchControls, inventoryExpanded, onTouchChange]);
+  }, [showTouchControls, inventoryExpanded]);
 
   useEffect(() => {
     if (!showMinimap || !minimapRef.current) return;
@@ -427,7 +601,7 @@ export function HudOverlay({
                 onOpenModal('assets');
               }}
               className={`gt-btn-cyan ${utilBtnSize} rounded-lg flex items-center justify-center cursor-pointer`}
-              title="Katalog 232 Blok & Seed (B)"
+              title="Katalog 288 Blok & Seed (B)"
               aria-label="Buka Folder Aset Blok"
             >
               <FolderTree className="w-4 h-4 text-[#A7F3D0]" />
@@ -551,6 +725,61 @@ export function HudOverlay({
         </div>
       </div>
 
+      {/* ==================== SUPER-BROADCAST / MOD BANNER ==================== */}
+      {broadcastBanner && (
+        <div
+          data-testid="broadcast-banner"
+          className="fixed top-[58px] sm:top-[68px] left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw] sm:max-w-xl px-2"
+        >
+          <div
+            className={`px-3.5 py-1.5 rounded-lg border-2 border-[#071924] text-xs font-bold text-center gv-text-stroke shadow-[0_4px_0_rgba(7,25,36,0.65)] ${
+              broadcastBanner.scope === 'server'
+                ? 'bg-[#B45309] text-[#FEF08A]'
+                : broadcastBanner.scope === 'mod'
+                ? 'bg-[#0369A1] text-[#E0F2FE]'
+                : 'bg-[#155E75] text-[#CFFAFE]'
+            }`}
+          >
+            <span className="uppercase tracking-wider mr-1.5 opacity-90">
+              {broadcastBanner.scope === 'server'
+                ? '[OWNER]'
+                : broadcastBanner.scope === 'mod'
+                ? '[MOD]'
+                : '[SB]'}
+            </span>
+            <span className="text-white mr-1">{broadcastBanner.sender}:</span>
+            <span>{broadcastBanner.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Active Moderator / Status Flags compact text readout (only visible when active) */}
+      {hud.modFlags &&
+        (hud.modFlags.fly ||
+          hud.modFlags.ghost ||
+          hud.modFlags.invis ||
+          hud.modFlags.frozen ||
+          hud.modFlags.muted ||
+          hud.modFlags.cursed ||
+          hud.modFlags.speedMult !== 1) && (
+          <div className="fixed top-[50px] sm:top-[72px] left-2.5 sm:left-3.5 z-10 pointer-events-none text-[10px] font-mono-num font-bold text-[#FEF08A] gv-text-stroke">
+            {[
+              hud.modFlags.fly ? 'FLY' : null,
+              hud.modFlags.ghost ? 'GHOST' : null,
+              hud.modFlags.invis ? 'INVIS' : null,
+              hud.modFlags.speedMult !== 1 ? `SPEED ${hud.modFlags.speedMult}x` : null,
+              hud.modFlags.frozen ? 'FROZEN' : null,
+              hud.modFlags.muted ? 'DUCT-TAPE' : null,
+              hud.modFlags.cursed ? 'CURSED' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            {(hud.modFlags.fly || hud.modFlags.ghost) && !showTouchControls && (
+              <span className="ml-2 text-[#BAE6FD] font-semibold">(W/↑ naik · S/↓/Shift turun)</span>
+            )}
+          </div>
+        )}
+
       {/* ==================== CHAT / SLASH COMMAND CLUSTER ==================== */}
       {!inventoryExpanded && (
         <div
@@ -627,6 +856,29 @@ export function HudOverlay({
                   ))}
                 </div>
               )}
+              {suggestions.length === 0 && (
+                <div
+                  data-testid="quick-emote-bar"
+                  className="mb-1 gt-drawer rounded-md px-1.5 py-1 flex items-center gap-1 overflow-x-auto max-w-[310px] sm:max-w-[360px]"
+                >
+                  {EMOTE_CATALOG.slice(0, 12).map((em) => (
+                    <button
+                      key={em.id}
+                      type="button"
+                      onClick={() => {
+                        onSubmitChat(`/${em.cmd}`);
+                        onSetChatOpen(false);
+                      }}
+                      title={`/${em.cmd} — ${em.label}`}
+                      aria-label={`Emote ${em.label}`}
+                      className="gt-slot px-1.5 py-0.5 rounded text-[10px] font-mono-num font-bold whitespace-nowrap cursor-pointer shrink-0 hover:brightness-125"
+                      style={{ color: em.color }}
+                    >
+                      {em.symbol}
+                    </button>
+                  ))}
+                </div>
+              )}
               <form onSubmit={handleSend} className="gt-drawer rounded-lg flex items-center p-1 gap-1">
                 <input
                   ref={inputRef}
@@ -641,7 +893,7 @@ export function HudOverlay({
                       onSetChatOpen(false);
                     }
                   }}
-                  placeholder="Chat atau /help, /give, /world..."
+                  placeholder="Chat, /dance, /emotes, /help..."
                   aria-label="Input chat dan command"
                   className="gt-input flex-1 text-xs px-2.5 py-1 rounded font-mono-num min-w-0"
                 />
@@ -1094,68 +1346,96 @@ export function HudOverlay({
       {/* ==================== MULTI-TOUCH CONTROLS (PORTRAIT & LANDSCAPE) ==================== */}
       {showTouchControls && !inventoryExpanded && (
         <>
-          {/* Left Thumb Cluster: Move Left / Move Right */}
-          <div
-            data-testid="touch-left-cluster"
-            className="fixed bottom-2.5 left-2.5 z-10 pointer-events-auto flex items-center gap-2"
-          >
-            <MultiTouchButton
-              testId="touch-left"
-              label="Gerak Kiri"
-              sizeClass={touchSize}
-              onActiveChange={(active) => onTouchChange({ left: active })}
-            >
-              <ArrowLeft className="w-6 h-6" />
-            </MultiTouchButton>
-            <MultiTouchButton
-              testId="touch-right"
-              label="Gerak Kanan"
-              sizeClass={touchSize}
-              onActiveChange={(active) => onTouchChange({ right: active })}
-            >
-              <ArrowRight className="w-6 h-6" />
-            </MultiTouchButton>
-          </div>
+          {/* Left Thumb Cluster: Growtopia continuous slide Left/Right Walk D-Pad */}
+          <GrowtopiaWalkPad
+            sizeClass={touchSize}
+            onDirectionChange={(dir) =>
+              touchCbRef.current({ left: dir === -1, right: dir === 1 })
+            }
+          />
 
-          {/* Right Thumb Cluster: Optional Enter Door + Punch/Place + Jump */}
-          <div
-            data-testid="touch-right-cluster"
-            className="fixed bottom-2.5 right-2.5 z-10 pointer-events-auto flex items-center gap-2"
-          >
-            {hasEnterableDoor && (
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="touch-door"
-                aria-label="Masuk pintu"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onEnterNearbyDoor();
-                }}
-                className={`gt-btn-cyan ${touchSize} rounded-xl flex items-center justify-center cursor-pointer`}
+          {/* Right Thumb Cluster: Optional Enter Door + Punch/Place + Down (when Fly/Ghost/Water) + Jump */}
+          {(() => {
+            const showDownBtn = Boolean(hud.modFlags?.fly || hud.modFlags?.ghost || hud.inWater);
+            return (
+              <div
+                data-testid="touch-right-cluster"
+                className={`fixed bottom-2.5 right-2.5 z-10 pointer-events-auto flex items-end ${
+                  showDownBtn ? 'gap-1.5' : 'gap-2'
+                }`}
               >
-                <DoorOpen className="w-5 h-5 text-[#FEF08A]" />
-              </button>
-            )}
-            <MultiTouchButton
-              testId="touch-action"
-              label="Pukul atau Pasang Blok"
-              sizeClass={touchSize}
-              accent="orange"
-              onActiveChange={(active) => onTouchChange({ action: active })}
-            >
-              <Hammer className="w-5.5 h-5.5" />
-            </MultiTouchButton>
-            <MultiTouchButton
-              testId="touch-jump"
-              label="Lompat"
-              sizeClass={touchSize}
-              accent="green"
-              onActiveChange={(active) => onTouchChange({ jump: active })}
-            >
-              <ArrowUp className="w-6 h-6" />
-            </MultiTouchButton>
-          </div>
+                {hasEnterableDoor && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="touch-door"
+                    aria-label="Masuk pintu"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onEnterNearbyDoor();
+                    }}
+                    className={`gt-btn-cyan ${touchSize} rounded-xl flex items-center justify-center cursor-pointer`}
+                  >
+                    <DoorOpen className="w-5 h-5 text-[#FEF08A]" />
+                  </button>
+                )}
+                <MultiTouchButton
+                  testId="touch-action"
+                  label="Pukul atau Pasang Blok"
+                  sizeClass={touchSize}
+                  accent="orange"
+                  onActiveChange={(active) => onTouchChange({ action: active })}
+                >
+                  <Hammer className="w-5.5 h-5.5" />
+                </MultiTouchButton>
+                {showDownBtn && isShortLandscape ? (
+                  <div className="flex flex-col gap-1.5">
+                    <MultiTouchButton
+                      testId="touch-jump"
+                      label="Naik / Lompat"
+                      sizeClass={touchSize}
+                      accent="green"
+                      onActiveChange={(active) => onTouchChange({ jump: active })}
+                    >
+                      <ArrowUp className="w-6 h-6" />
+                    </MultiTouchButton>
+                    <MultiTouchButton
+                      testId="touch-down"
+                      label="Turun"
+                      sizeClass={touchSize}
+                      accent="cyan"
+                      onActiveChange={(active) => onTouchChange({ down: active })}
+                    >
+                      <ArrowDown className="w-6 h-6" />
+                    </MultiTouchButton>
+                  </div>
+                ) : (
+                  <>
+                    {showDownBtn && (
+                      <MultiTouchButton
+                        testId="touch-down"
+                        label="Turun"
+                        sizeClass={touchSize}
+                        accent="cyan"
+                        onActiveChange={(active) => onTouchChange({ down: active })}
+                      >
+                        <ArrowDown className="w-6 h-6" />
+                      </MultiTouchButton>
+                    )}
+                    <MultiTouchButton
+                      testId="touch-jump"
+                      label="Lompat"
+                      sizeClass={touchSize}
+                      accent="green"
+                      onActiveChange={(active) => onTouchChange({ jump: active })}
+                    >
+                      <ArrowUp className="w-6 h-6" />
+                    </MultiTouchButton>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
     </div>
