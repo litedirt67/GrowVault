@@ -1,0 +1,289 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --gv-ink: #08141c;
+    --gv-panel: rgba(19, 43, 56, 0.94);
+    --gv-panel-deep: rgba(13, 31, 41, 0.96);
+    --gv-panel-raise: #1e4154;
+    --gv-border-hi: rgba(255, 255, 255, 0.16);
+    --gv-parchment: #f3ead8;
+    --gv-muted: #9eb7c5;
+    --gv-gold: #f5b82e;
+    --gv-emerald: #10b981;
+    --gv-coral: #ef4444;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #0e222e;
+    color: var(--gv-parchment);
+  }
+}
+
+.font-display {
+  font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* World-matched carved-timber & oceanic-slate beveled HUD surface (zero backdrop-blur) */
+.gv-surface {
+  background-color: var(--gv-panel);
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 1px 0 var(--gv-border-hi),
+    0 4px 0 rgba(8, 20, 28, 0.72);
+}
+
+.gv-surface-deep {
+  background-color: var(--gv-panel-deep);
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 2px 0 rgba(0, 0, 0, 0.35),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.gv-btn-gold {
+  background-color: #f5b82e;
+  color: #1f1403;
+  border: 2px solid #08141c;
+  box-shadow:
+    inset 0 2px 0 #ffe699,
+    inset 0 -2px 0 #c6850e,
+    0 4px 0 #08141c;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+.gv-btn-gold:hover {
+  background-color: #fcc646;
+}
+.gv-btn-gold:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 #ffe699,
+    0 2px 0 #08141c;
+}
+
+.gv-btn-emerald {
+  background-color: #10b981;
+  color: #042117;
+  border: 2px solid #08141c;
+  box-shadow:
+    inset 0 2px 0 #6ee7b7,
+    inset 0 -2px 0 #059669,
+    0 3px 0 #08141c;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+.gv-btn-emerald:hover {
+  background-color: #20cb92;
+}
+.gv-btn-emerald:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #08141c;
+}
+
+.gv-btn-slate {
+  background-color: #1d3d4f;
+  color: #f3ead8;
+  border: 2px solid #08141c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    0 3px 0 #08141c;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+.gv-btn-slate:hover {
+  background-color: #264e65;
+}
+.gv-btn-slate:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #08141c;
+}
+
+.gv-text-stroke {
+  text-shadow:
+    -1px -1px 0 #08141c,
+     1px -1px 0 #08141c,
+    -1px  1px 0 #08141c,
+     1px  1px 0 #08141c,
+     0    2px 0 #08141c;
+}
+
+/* Custom sleek scrollbar inside modals */
+.gv-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.gv-scroll::-webkit-scrollbar-track {
+  background: rgba(8, 20, 28, 0.5);
+  border-radius: 4px;
+}
+.gv-scroll::-webkit-scrollbar-thumb {
+  background: #325d74;
+  border-radius: 4px;
+}
+.gv-scroll::-webkit-scrollbar-thumb:hover {
+  background: #427894;
+}
+
+/* V2.01 Iconic Growtopia translucent sky-blue bordered dialogs & pull-up inventory (zero backdrop-blur) */
+.gt-dialog {
+  background: linear-gradient(180deg, rgba(40, 118, 152, 0.96) 0%, rgba(22, 74, 100, 0.97) 100%);
+  border: 2.5px solid #071924;
+  box-shadow:
+    inset 0 0 0 2px #7ce2f7,
+    inset 0 3px 0 rgba(224, 249, 255, 0.35),
+    0 8px 0 rgba(7, 25, 36, 0.72);
+}
+
+.gt-subpanel {
+  background-color: rgba(12, 42, 60, 0.88);
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 0 0 1px rgba(124, 226, 247, 0.45),
+    inset 0 2px 0 rgba(0, 0, 0, 0.28);
+}
+
+.gt-drawer {
+  background: linear-gradient(180deg, rgba(35, 106, 138, 0.95) 0%, rgba(19, 64, 88, 0.97) 100%);
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 0 0 1.5px #7ce2f7,
+    0 -4px 0 rgba(7, 25, 36, 0.48);
+}
+
+.gt-handle {
+  background: linear-gradient(180deg, #3595be 0%, #206b8d 100%);
+  border: 2px solid #071924;
+  border-bottom: none;
+  box-shadow: inset 0 1.5px 0 #9beeff;
+  color: #fff9e6;
+}
+
+.gt-slot {
+  background: linear-gradient(180deg, rgba(19, 66, 90, 0.94) 0%, rgba(12, 43, 61, 0.96) 100%);
+  border: 2px solid #081c28;
+  box-shadow: inset 0 0 0 1px rgba(124, 226, 247, 0.42);
+}
+.gt-slot:hover {
+  background: linear-gradient(180deg, rgba(32, 95, 126, 0.96) 0%, rgba(19, 62, 85, 0.98) 100%);
+}
+
+.gt-slot-active {
+  background: linear-gradient(180deg, rgba(64, 146, 178, 0.98) 0%, rgba(34, 96, 126, 0.98) 100%);
+  border: 2px solid #f5b82e;
+  box-shadow:
+    inset 0 0 0 1.5px #fef08a,
+    0 0 0 1.5px #071924;
+}
+
+.gt-btn-orange {
+  background: linear-gradient(180deg, #ffbd3b 0%, #e4830b 100%);
+  color: #261200;
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 2px 0 #ffe8a3,
+    inset 0 -2px 0 #a95a00,
+    0 3px 0 #071924;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+.gt-btn-orange:hover {
+  filter: brightness(1.06);
+}
+.gt-btn-orange:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #071924;
+}
+
+.gt-btn-cyan {
+  background: linear-gradient(180deg, #3ec0e8 0%, #1c7ea6 100%);
+  color: #ffffff;
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 2px 0 #b8f1ff,
+    inset 0 -2px 0 #104f6b,
+    0 3px 0 #071924;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+.gt-btn-cyan:hover {
+  filter: brightness(1.07);
+}
+.gt-btn-cyan:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #071924;
+}
+
+.gt-btn-green {
+  background: linear-gradient(180deg, #34d378 0%, #118a49 100%);
+  color: #ffffff;
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 2px 0 #a7f3c9,
+    inset 0 -2px 0 #0a582e,
+    0 3px 0 #071924;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+.gt-btn-green:hover {
+  filter: brightness(1.07);
+}
+.gt-btn-green:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #071924;
+}
+
+.gt-input {
+  background-color: rgba(7, 25, 37, 0.92);
+  border: 2px solid #7ce2f7;
+  color: #ffffff;
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.45);
+}
+.gt-input:focus {
+  outline: none;
+  border-color: #fde047;
+}
+
+.gt-touch-btn {
+  background: linear-gradient(180deg, rgba(46, 134, 170, 0.86) 0%, rgba(20, 74, 100, 0.9) 100%);
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(155, 238, 255, 0.72),
+    0 3px 0 rgba(7, 25, 36, 0.7);
+  color: #ffffff;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gt-touch-btn:active,
+.gt-touch-btn[data-active='true'] {
+  transform: translateY(2px) scale(0.96);
+  background: linear-gradient(180deg, rgba(78, 176, 212, 0.96) 0%, rgba(34, 108, 140, 0.98) 100%);
+  box-shadow:
+    inset 0 0 0 2px #fde047,
+    0 1px 0 rgba(7, 25, 36, 0.8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gv-btn-gold,
+  .gv-btn-emerald,
+  .gv-btn-slate,
+  .gt-btn-orange,
+  .gt-btn-cyan,
+  .gt-btn-green {
+    transition: none;
+  }
+}

@@ -1,0 +1,354 @@
+{
+  "entities": {
+    "PlayerPublic": {
+      "title": "PlayerPublic",
+      "description": "Public profile and compact game progress for a GrowVault player (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\- ]+$",
+          "description": "Player in-game GrowID display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "moderator", "vip", "player"],
+          "description": "RBAC role assigned to player. Self-registration restricted to player."
+        },
+        "gems": {
+          "type": "integer",
+          "description": "Player gem currency balance (0 to 99999999)."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Player level (1 to 200)."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Accumulated experience points."
+        },
+        "currentWorld": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_]+$",
+          "description": "Last visited world name."
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 9,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Primary hex skin/shirt color."
+        },
+        "isBanned": {
+          "type": "boolean",
+          "description": "Moderation ban state."
+        },
+        "backpackIds": {
+          "type": "array",
+          "description": "Bounded parallel array of block IDs in player backpack (max 64)."
+        },
+        "backpackCounts": {
+          "type": "array",
+          "description": "Bounded parallel array of stack counts in player backpack (max 64)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "gems",
+        "level",
+        "xp",
+        "currentWorld",
+        "avatarColor",
+        "isBanned",
+        "backpackIds",
+        "backpackCounts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerPrivateInfo": {
+      "title": "PlayerPrivateInfo",
+      "description": "Strictly isolated PII document for a player (email and security lock settings).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "accountLocked": {
+          "type": "boolean",
+          "description": "When true, blocks unauthorized cross-device claim actions."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "accountLocked", "lastLoginAt"]
+    },
+    "VaultStorageSlot": {
+      "title": "VaultStorageSlot",
+      "description": "Persistent item stack stored inside a player's private Vault Storage subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blockId": {
+          "type": "integer",
+          "description": "Numeric asset ID from the block registry."
+        },
+        "folder": {
+          "type": "string",
+          "enum": ["terrain", "buildings", "locks", "nature", "backgrounds"],
+          "description": "Organized asset folder category."
+        },
+        "count": {
+          "type": "integer",
+          "description": "Stack count (1 to 9999)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "blockId", "folder", "count", "updatedAt"]
+    },
+    "World": {
+      "title": "World",
+      "description": "A 2D Growtopia-style tile world stored using compact native RLE integer lists.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "isLocked": {
+          "type": "boolean",
+          "description": "Whether a World Lock protects the world from non-members."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether other verified players can visit the world."
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["daylight", "sunset", "night", "harvest", "crystal"]
+        },
+        "fgIds": {
+          "type": "array",
+          "description": "RLE foreground block IDs (max 1800 runs)."
+        },
+        "fgLens": {
+          "type": "array",
+          "description": "RLE foreground run lengths (max 1800 runs)."
+        },
+        "bgIds": {
+          "type": "array",
+          "description": "RLE background wall IDs (max 1800 runs)."
+        },
+        "bgLens": {
+          "type": "array",
+          "description": "RLE background run lengths (max 1800 runs)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "ownerId",
+        "ownerName",
+        "isLocked",
+        "isPublic",
+        "width",
+        "height",
+        "theme",
+        "fgIds",
+        "fgLens",
+        "bgIds",
+        "bgLens",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorldAccessMember": {
+      "title": "WorldAccessMember",
+      "description": "Builder access grant for a locked world (subcollection avoids unbounded arrays).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "worldId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "canBuild": {
+          "type": "boolean"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "worldId", "displayName", "canBuild", "grantedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted server/owner-managed RBAC admin record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "moderator"]
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "grantedBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable command and security audit log entry.",
+      "type": "object",
+      "properties": {
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["actorId", "actorName", "action", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerPublic" },
+      "description": "Public player profile and backpack stacks (strictly zero PII)."
+    },
+    "/players/{playerId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PlayerPrivateInfo" },
+      "description": "Private isolated PII (email, lock setting) readable only by self or admin."
+    },
+    "/players/{playerId}/storage/{slotId}": {
+      "schema": { "$ref": "#/entities/VaultStorageSlot" },
+      "description": "Player's organized asset storage vault subcollection."
+    },
+    "/worlds/{worldId}": {
+      "schema": { "$ref": "#/entities/World" },
+      "description": "Real-time RLE-compressed 2D sandbox worlds with World Lock protection."
+    },
+    "/worlds/{worldId}/access/{memberId}": {
+      "schema": { "$ref": "#/entities/WorldAccessMember" },
+      "description": "Per-world builder permissions granted by world owner."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted RBAC registry; only bootstrapped owner or admins can manage."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only command and security audit log entries."
+    }
+  }
+}

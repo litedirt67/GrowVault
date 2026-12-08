@@ -1,0 +1,404 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorldId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 20 && id.matches('^[A-Z0-9_]+$');
+    }
+
+    function isBootstrapOwner() {
+      return isVerified() && request.auth.token.email == 'raihanvgt@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapOwner() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'admin']
+      );
+    }
+
+    function isModeratorOrAbove() {
+      return isBootstrapOwner() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'admin', 'moderator']
+      );
+    }
+
+    function isValidIntList(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || arr[0] is int);
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidPlayerPublic(data, playerId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'gems', 'level', 'xp',
+          'currentWorld', 'avatarColor', 'isBanned',
+          'backpackIds', 'backpackCounts', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'gems', 'level', 'xp',
+          'currentWorld', 'avatarColor', 'isBanned',
+          'backpackIds', 'backpackCounts', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == playerId && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24 &&
+        data.displayName.matches('^[a-zA-Z0-9_\\- ]+$') &&
+        data.role in ['owner', 'admin', 'moderator', 'vip', 'player'] &&
+        data.gems is int && data.gems >= 0 && data.gems <= 99999999 &&
+        data.level is int && data.level >= 1 && data.level <= 200 &&
+        data.xp is int && data.xp >= 0 && data.xp <= 99999999 &&
+        data.currentWorld is string && isValidWorldId(data.currentWorld) &&
+        data.avatarColor is string && data.avatarColor.size() == 7 &&
+        data.avatarColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.isBanned is bool &&
+        isValidIntList(data.backpackIds, 64) &&
+        isValidIntList(data.backpackCounts, 64) &&
+        data.backpackIds.size() == data.backpackCounts.size() &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerPrivate(data, playerId) {
+      return data.keys().hasAll(['uid', 'email', 'accountLocked', 'lastLoginAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'accountLocked', 'lastLoginAt']) &&
+        data.uid is string && data.uid == playerId && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.accountLocked is bool &&
+        data.lastLoginAt is timestamp;
+    }
+
+    function isValidStorageSlot(data, playerId) {
+      return data.keys().hasAll(['ownerId', 'blockId', 'folder', 'count', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'blockId', 'folder', 'count', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == playerId && isValidId(data.ownerId) &&
+        data.blockId is int && data.blockId >= 1 && data.blockId <= 9999 &&
+        data.folder in ['terrain', 'buildings', 'locks', 'nature', 'backgrounds'] &&
+        data.count is int && data.count >= 1 && data.count <= 9999 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorld(data, worldId) {
+      return data.keys().hasAll([
+          'name', 'ownerId', 'ownerName', 'isLocked', 'isPublic',
+          'width', 'height', 'theme', 'fgIds', 'fgLens', 'bgIds', 'bgLens',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'ownerId', 'ownerName', 'isLocked', 'isPublic',
+          'width', 'height', 'theme', 'fgIds', 'fgLens', 'bgIds', 'bgLens',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name == worldId && isValidWorldId(data.name) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 24 &&
+        data.isLocked is bool &&
+        data.isPublic is bool &&
+        data.width is int && data.width >= 24 && data.width <= 100 &&
+        data.height is int && data.height >= 16 && data.height <= 60 &&
+        data.theme in ['daylight', 'sunset', 'night', 'harvest', 'crystal'] &&
+        isValidIntList(data.fgIds, 1800) &&
+        isValidIntList(data.fgLens, 1800) &&
+        isValidIntList(data.bgIds, 1800) &&
+        isValidIntList(data.bgLens, 1800) &&
+        data.fgIds.size() == data.fgLens.size() &&
+        data.bgIds.size() == data.bgLens.size() &&
+        data.fgIds.size() >= 1 &&
+        data.bgIds.size() >= 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorldAccess(data, worldId, memberId) {
+      return data.keys().hasAll(['uid', 'worldId', 'displayName', 'canBuild', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'worldId', 'displayName', 'canBuild', 'grantedAt']) &&
+        data.uid is string && data.uid == memberId && isValidId(data.uid) &&
+        data.worldId is string && data.worldId == worldId && isValidWorldId(data.worldId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24 &&
+        data.canBuild is bool &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'role', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'grantedBy', 'createdAt']) &&
+        data.uid is string && data.uid == adminId && isValidId(data.uid) &&
+        data.role in ['owner', 'admin', 'moderator'] &&
+        data.grantedBy is string && data.grantedBy == request.auth.uid && isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorName', 'action', 'detail', 'createdAt']) &&
+        data.keys().hasOnly(['actorId', 'actorName', 'action', 'detail', 'createdAt']) &&
+        data.actorId is string && data.actorId == request.auth.uid && isValidId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 24 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 48 &&
+        data.detail is string && data.detail.size() <= 240 &&
+        data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /players/{playerId} (Public Game Profile - Zero PII)
+    // =========================================================================
+    match /players/{playerId} {
+      allow get: if isSignedIn() && isValidId(playerId) && (isOwner(playerId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(playerId) &&
+        isValidPlayerPublic(incoming(), playerId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().isBanned == false &&
+        (
+          (incoming().role == 'player') ||
+          (isBootstrapOwner() && incoming().role == 'owner')
+        );
+
+      allow update: if isVerified() &&
+        isValidId(playerId) &&
+        isValidPlayerPublic(incoming(), playerId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin / Owner moderation & role action
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isBanned', 'gems', 'level', 'xp', 'displayName', 'updatedAt'])) ||
+          // Tier 2: Moderator ban action (cannot alter role)
+          (isModeratorOrAbove() && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'updatedAt'])) ||
+          // Tier 3: Player saving own gameplay progress (cannot alter role or isBanned)
+          (isOwner(playerId) &&
+            existing().isBanned == false &&
+            incoming().role == existing().role &&
+            incoming().isBanned == existing().isBanned &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gems', 'level', 'xp', 'currentWorld', 'avatarColor', 'backpackIds', 'backpackCounts', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(playerId);
+
+      // Subcollection: /players/{playerId}/private/{docId} (Strict PII Isolation)
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(playerId) && docId == 'info' && (isOwner(playerId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerified() &&
+          isValidId(playerId) &&
+          docId == 'info' &&
+          isValidPlayerPrivate(incoming(), playerId) &&
+          isOwner(playerId) &&
+          incoming().lastLoginAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(playerId) &&
+          docId == 'info' &&
+          isValidPlayerPrivate(incoming(), playerId) &&
+          incoming().uid == existing().uid &&
+          incoming().lastLoginAt == request.time && (
+            isAdmin() ||
+            (isOwner(playerId) && incoming().diff(existing()).affectedKeys().hasOnly(['accountLocked', 'lastLoginAt', 'email']))
+          );
+
+        allow delete: if isAdmin() && isValidId(playerId) && docId == 'info';
+      }
+
+      // Subcollection: /players/{playerId}/storage/{slotId} (Master Gate)
+      match /storage/{slotId} {
+        allow get: if isSignedIn() && isValidId(playerId) && isValidId(slotId) && (isOwner(playerId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(playerId) && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerified() &&
+          isValidId(playerId) &&
+          isValidId(slotId) &&
+          isValidStorageSlot(incoming(), playerId) &&
+          isOwner(playerId) &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/players/$(playerId));
+
+        allow update: if isVerified() &&
+          isValidId(playerId) &&
+          isValidId(slotId) &&
+          isValidStorageSlot(incoming(), playerId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().blockId == existing().blockId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/players/$(playerId)) && (
+            isAdmin() ||
+            (isOwner(playerId) && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'folder', 'updatedAt']))
+          );
+
+        allow delete: if isVerified() &&
+          isValidId(playerId) &&
+          isValidId(slotId) &&
+          (isOwner(playerId) || isAdmin()) &&
+          exists(/databases/$(database)/documents/players/$(playerId));
+      }
+    }
+
+    // =========================================================================
+    // Collection: /worlds/{worldId} (RLE 2D Worlds + World Lock Protection)
+    // =========================================================================
+    match /worlds/{worldId} {
+      allow get: if isSignedIn() && isValidWorldId(worldId) && (
+        existing().isPublic == true ||
+        existing().ownerId == request.auth.uid ||
+        isAdmin() ||
+        exists(/databases/$(database)/documents/worlds/$(worldId)/access/$(request.auth.uid))
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.isPublic == true ||
+        resource.data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerified() &&
+        isValidWorldId(worldId) &&
+        isValidWorld(incoming(), worldId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidWorldId(worldId) &&
+        isValidWorld(incoming(), worldId) &&
+        incoming().name == existing().name &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin override
+          isAdmin() ||
+          // Tier 2: World owner full settings & tile edits
+          (existing().ownerId == request.auth.uid &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fgIds', 'fgLens', 'bgIds', 'bgLens', 'isLocked', 'isPublic', 'theme', 'ownerName', 'updatedAt'])) ||
+          // Tier 3: Unlocked public world OR explicitly authorized builder editing tiles only
+          (incoming().ownerId == existing().ownerId &&
+            incoming().isLocked == existing().isLocked &&
+            incoming().isPublic == existing().isPublic &&
+            incoming().theme == existing().theme &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fgIds', 'fgLens', 'bgIds', 'bgLens', 'updatedAt']) &&
+            (
+              (existing().isLocked == false && existing().isPublic == true) ||
+              (exists(/databases/$(database)/documents/worlds/$(worldId)/access/$(request.auth.uid)) &&
+               get(/databases/$(database)/documents/worlds/$(worldId)/access/$(request.auth.uid)).data.canBuild == true)
+            ))
+        );
+
+      allow delete: if isVerified() && isValidWorldId(worldId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Subcollection: /worlds/{worldId}/access/{memberId} (Master Gate)
+      match /access/{memberId} {
+        allow get: if isSignedIn() && isValidWorldId(worldId) && isValidId(memberId) && (
+          request.auth.uid == memberId ||
+          get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+
+        allow list: if isSignedIn() && isValidWorldId(worldId) && (
+          resource.data.uid == request.auth.uid ||
+          get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+
+        allow create: if isVerified() &&
+          isValidWorldId(worldId) &&
+          isValidId(memberId) &&
+          isValidWorldAccess(incoming(), worldId, memberId) &&
+          incoming().grantedAt == request.time &&
+          exists(/databases/$(database)/documents/worlds/$(worldId)) &&
+          (get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid || isAdmin());
+
+        allow update: if isVerified() &&
+          isValidWorldId(worldId) &&
+          isValidId(memberId) &&
+          isValidWorldAccess(incoming(), worldId, memberId) &&
+          incoming().uid == existing().uid &&
+          incoming().worldId == existing().worldId &&
+          incoming().grantedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['canBuild', 'displayName', 'grantedAt']) &&
+          (get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid || isAdmin());
+
+        allow delete: if isVerified() &&
+          isValidWorldId(worldId) &&
+          isValidId(memberId) &&
+          exists(/databases/$(database)/documents/worlds/$(worldId)) &&
+          (get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // =========================================================================
+    // Collection: /admins/{adminId} (Trusted RBAC Registry)
+    // =========================================================================
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isBootstrapOwner() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming(), adminId) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isBootstrapOwner() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming(), adminId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'grantedBy']);
+
+      allow delete: if isBootstrapOwner() && isValidId(adminId);
+    }
+
+    // =========================================================================
+    // Collection: /auditLogs/{logId} (Append-Only Command & Security Log)
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (existing().actorId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.actorId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isBootstrapOwner() && isValidId(logId);
+    }
+  }
+}

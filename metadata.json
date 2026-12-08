@@ -1,0 +1,6 @@
+{
+  "name": "GrowVault",
+  "description": "Game sandbox 2D bergaya Growtopia dengan manajemen folder aset blok, inventory & vault storage, integrasi Firebase real-time, enkripsi password scrypt, proteksi brute force, rate limiting API, sistem role & command, siap untuk GitHub dan Termux.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
