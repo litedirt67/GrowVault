@@ -55,7 +55,7 @@ export function TitleOverlay({
                 fill="#06221A"
                 aria-hidden="true"
               >
-                V2.02
+                V3.5
               </text>
             </g>
           </g>

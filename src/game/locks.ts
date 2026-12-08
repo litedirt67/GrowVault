@@ -156,6 +156,12 @@ export function canActorEditTile(
 ): { allowed: boolean; reason?: string; lock?: PlacedLock } {
   if (hasMinRole(role, 'admin')) return { allowed: true };
 
+  const idx = ty * world.width + tx;
+  const isSpecialTile = world.fg[idx] === 4 || world.fg[idx] === 17;
+  if (isSpecialTile && hasMinRole(role, 'moderator')) {
+    return { allowed: true };
+  }
+
   const key = lockTileKey(tx, ty);
 
   // 1. Check direct lock on this tile first

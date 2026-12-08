@@ -32,7 +32,7 @@ import {
   unpackBackpackFromFirestore,
   withdrawFromVault,
 } from './inventory';
-import { canEditWorld, canGiveItems, canModerate, hasMinRole } from './roles';
+import { canBreakBedrockOrExit, canEditWorld, canGiveItems, canModerate, hasMinRole } from './roles';
 import { EMOTE_CATALOG, findEmoteCommand, parseAndExecuteCommand } from './commands';
 import { COYOTE_DURATION, doesPlayerTouchDrop, JUMP_BUFFER_DURATION, stepPlayerPhysics, TILE_SIZE } from './physics';
 import { buyShopOffer, convertLockCurrency, evaluatePasswordStrength } from './shop';
@@ -44,6 +44,7 @@ import {
   type PlantedTree,
 } from './farming';
 import { MAX_BACKUP_FILE_BYTES, parseWorldBackup, serializeWorldBackup } from './backup';
+import { getItemRarityStyle } from './rarity';
 import {
   ALL_BLOCKS,
   ALL_ITEMS,
@@ -51,6 +52,7 @@ import {
   BLOCK_BY_ID,
   BLOCK_FOLDERS,
   LOCK_BLOCKS,
+  canBlockHaveSeed,
   findSeedSpliceOutput,
 } from '../assets/blocks/index';
 import {
@@ -63,12 +65,12 @@ import { parseDoorDestination } from './doors';
 import { computeTreeGrowDurationMs, trySpliceTree } from './farming';
 import type { PlayerActor } from './types';
 
-test('block asset folders have unique IDs and O(1) lookup integrity (V2.02 = 150 blocks + 138 seeds = 288 items)', () => {
+test('block asset folders have unique IDs and O(1) lookup integrity (V3.5 = 150 blocks + 140 seeds = 290 items)', () => {
   const allowedFolders = new Set(['terrain', 'buildings', 'locks', 'nature', 'backgrounds']);
   assert.equal(BLOCK_FOLDERS.length, 5);
   assert.equal(ALL_BLOCKS.length, 150);
-  assert.equal(ALL_SEEDS.length, 138);
-  assert.equal(ALL_ITEMS.length, 288);
+  assert.equal(ALL_SEEDS.length, 140);
+  assert.equal(ALL_ITEMS.length, 290);
   assert.equal(BLOCK_BY_ID.size, ALL_ITEMS.length);
   for (const item of ALL_ITEMS) {
     assert.ok(item.id >= 1 && item.id <= 9999, `Item ID out of Firestore bounds: ${item.id}`);
@@ -77,9 +79,9 @@ test('block asset folders have unique IDs and O(1) lookup integrity (V2.02 = 150
   for (const id of [
     50, 51, 52, 53, 54, 55, 56, 57, 60, 61, 62, 63, 76, 77, 78, 85, 86, 90, 115,
     137, 142, 144, 146, 149, 150, 151, 152, 154, 155, 156, 163, 164,
-    1001, 1076, 1077, 1146, 1150, 1164,
+    1001, 1004, 1010, 1017, 1034, 1076, 1077, 1146,
   ]) {
-    assert.ok(BLOCK_BY_ID.has(id), `Expected V2.02 item #${id}`);
+    assert.ok(BLOCK_BY_ID.has(id), `Expected V3.5 item #${id}`);
   }
 });
 
@@ -893,6 +895,48 @@ test('direct hitbox drop collection: never collects before character physically 
   // Drop centered inside player hitbox -> COLLECTS!
   assert.equal(doesPlayerTouchDrop(player, 111, 114, 'block'), true);
 });
+
+test('V3.5 all blocks have seeds (except locks) and dev/mod bedrock & door exit break rights', () => {
+  const commonRarity = getItemRarityStyle(5);
+  assert.equal(commonRarity.tier, 'common');
+  assert.equal(commonRarity.borderColor, '#64748B');
+
+  const mythicRarity = getItemRarityStyle(99);
+  assert.equal(mythicRarity.tier, 'mythic');
+
+  // Magplant 5000 (#146), Bedrock (#4), and Main Door (#17) have their own paired seeds
+  const magplant = BLOCK_BY_ID.get(146);
+  assert.ok(magplant);
+  assert.equal(canBlockHaveSeed(magplant), true);
+  assert.ok(ALL_SEEDS.some((s) => s.seedOf === 146));
+  assert.ok(BLOCK_BY_ID.has(1146)); // Magplant Seed
+
+  const bedrock = BLOCK_BY_ID.get(4);
+  assert.ok(bedrock);
+  assert.equal(canBlockHaveSeed(bedrock), true);
+  assert.ok(BLOCK_BY_ID.has(1004)); // Bedrock Seed
+
+  const mainDoor = BLOCK_BY_ID.get(17);
+  assert.ok(mainDoor);
+  assert.equal(canBlockHaveSeed(mainDoor), true);
+  assert.ok(BLOCK_BY_ID.has(1017)); // Main Door Seed
+
+  // Dev (owner, admin) & Mod (moderator) can break bedrock and door exit, players cannot
+  assert.equal(canBreakBedrockOrExit('owner'), true);
+  assert.equal(canBreakBedrockOrExit('admin'), true);
+  assert.equal(canBreakBedrockOrExit('moderator'), true);
+  assert.equal(canBreakBedrockOrExit('vip'), false);
+  assert.equal(canBreakBedrockOrExit('player'), false);
+
+  const world = generateWorld('TEST', 'u1', 'Owner');
+  world.fg[0] = 4; // Bedrock
+  assert.equal(canActorEditTile(world, 0, 0, 'u_mod', 'ModUser', 'moderator', new Map()).allowed, true);
+  assert.equal(canActorEditTile(world, 0, 0, 'u_dev', 'DevAdmin', 'admin', new Map()).allowed, true);
+  world.fg[0] = 17; // Main Door
+  assert.equal(canActorEditTile(world, 0, 0, 'u_mod', 'ModUser', 'moderator', new Map()).allowed, true);
+  assert.equal(canActorEditTile(world, 0, 0, 'u_dev', 'DevAdmin', 'admin', new Map()).allowed, true);
+});
+
 
 
 

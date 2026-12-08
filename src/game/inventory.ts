@@ -27,7 +27,7 @@ export function createStarterBackpack(): InventorySlot[] {
     { blockId: 1003, count: 8 }, // Cave Rock Seed
     { blockId: 1034, count: 6 }, // Lava Seed
     { blockId: 1077, count: 4 }, // Pepper Tree Seed
-    { blockId: 1076, count: 3 }, // Laser Grid Seed
+    { blockId: 1010, count: 3 }, // Wood Planks Seed
     { blockId: 33, count: 10 }, // Glow Mushroom
     { blockId: 37, count: 6 }, // Pinball Bumper
   ];

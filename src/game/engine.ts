@@ -16,7 +16,7 @@ import {
   TILE_SIZE,
   type MovementInput,
 } from './physics';
-import { canModerate, ROLE_META } from './roles';
+import { canModerate, hasMinRole, ROLE_META } from './roles';
 import { measureWorldStorage } from './worldGen';
 import {
   advanceComboStreak,
@@ -1459,11 +1459,37 @@ export class GrowVaultEngine {
             this.actionCooldown = 0.14;
             return;
           }
+          if (def.isLock && isWorldScopeLock(def.id) && !hasMinRole(this.player.role, 'admin')) {
+            let existingWorldLock: PlacedLock | undefined;
+            for (const lk of this.placedLocks.values()) {
+              if (isWorldScopeLock(lk.blockId) && lk.tileKey !== lockTileKey(tx, ty)) {
+                existingWorldLock = lk;
+                break;
+              }
+            }
+            if (existingWorldLock) {
+              soundEngine.play('error');
+              if (isInitialClick) {
+                this.addFloatingText(targetPxX, targetPxY - 14, 'World sudah ada WL/DL!', '#FCA5A5');
+                this.callbacks.onSystemMessage(
+                  `World ini sudah dikunci oleh ${existingWorldLock.ownerName} (${getBlock(existingWorldLock.blockId)?.name ?? 'World Lock'}). Hancurkan lock lama terlebih dahulu sebelum menaruh World Lock baru.`,
+                  'warning'
+                );
+              }
+              this.actionCooldown = 0.3;
+              return;
+            }
+          }
+
           if (!this.callbacks.onConsumeSelectedBlock(def.id)) {
             this.actionCooldown = 0.2;
             return;
           }
           this.world.fg[idx] = def.id;
+          if (def.id === 17) {
+            this.world.spawnX = tx;
+            this.world.spawnY = ty;
+          }
           this.paintCachedTile(tx, ty);
           this.paintCachedTile(tx, ty + 1);
           this.world.dirty = true;
@@ -1613,20 +1639,37 @@ export class GrowVaultEngine {
     this.player.punchTimer = 0.18;
     this.actionCooldown = 0.16;
 
-    if (!Number.isFinite(def.hardness)) {
+    const isSpecialBlock = blockId === 4 || blockId === 17;
+    const canBreakSpecial = isSpecialBlock && hasMinRole(this.player.role, 'moderator');
+
+    if (!Number.isFinite(def.hardness) && !canBreakSpecial) {
       soundEngine.play('error');
       this.spawnBurst(targetPxX, targetPxY, '#94A3B8', 4, 70);
       if (isInitialClick) {
-        this.addFloatingText(targetPxX, targetPxY - 14, 'Tidak bisa dihancurkan', '#CBD5E1');
+        const msg = isSpecialBlock
+          ? 'Hanya Dev & Mod yang bisa break Bedrock / Door Exit!'
+          : 'Tidak bisa dihancurkan';
+        this.addFloatingText(targetPxX, targetPxY - 14, msg, '#FCA5A5');
+        if (isSpecialBlock) {
+          this.callbacks.onSystemMessage(
+            'Hanya Dev (Admin/Owner) dan Moderator yang dapat memecahkan Bedrock atau Main Door (Door Exit).',
+            'warning'
+          );
+        }
       }
       return;
     }
 
+    const requiredHits = Number.isFinite(def.hardness)
+      ? def.hardness
+      : hasMinRole(this.player.role, 'admin')
+      ? 1
+      : 3;
     const damageKey = idx * 2 + (targetLayer === 'fg' ? 0 : 1);
     const existing = this.damageMap.get(damageKey);
     const hits = (existing ? existing.hits : 0) + 1;
 
-    if (hits >= def.hardness) {
+    if (hits >= requiredHits) {
       // Break block!
       this.damageMap.delete(damageKey);
       if (targetLayer === 'fg') {
@@ -1640,7 +1683,7 @@ export class GrowVaultEngine {
       this.blocksBroken += 1;
 
       const isLockBlock = def.isLock === true;
-      const isHeavy = def.hardness >= 6 || def.rarity >= 25;
+      const isHeavy = !Number.isFinite(def.hardness) || def.hardness >= 6 || def.rarity >= 25;
       if (isHeavy) {
         this.hitstopTimer = 0.038;
         this.trauma = Math.min(1, this.trauma + 0.36);
@@ -1756,9 +1799,11 @@ export class GrowVaultEngine {
           pickupDelay: 0.38,
         });
 
-        // Growtopia seed drop chance when breaking any non-lock seedable block!
-        if (!isLockBlock && canBlockHaveSeed(def)) {
-          const seedChance = def.isFarmable ? 0.5 : 0.35;
+        // Growtopia seed drop chance scaled by block rarity (Magplant #146, Bedrock #4, Main Door #17, and locks NEVER drop seeds on break)
+        const isZeroSeedDropOnBreak = isLockBlock || def.id === 146 || def.id === 4 || def.id === 17;
+        if (!isZeroSeedDropOnBreak && canBlockHaveSeed(def)) {
+          const seedChance =
+            def.rarity <= 10 ? 0.46 : def.rarity <= 30 ? 0.28 : def.rarity <= 60 ? 0.12 : 0.03;
           if (Math.random() < seedChance) {
             const seedId = getSeedIdForBlock(def.id);
             if (seedId !== null && getBlock(seedId)) {
@@ -2446,11 +2491,12 @@ export class GrowVaultEngine {
       const id = dmg.layer === 'fg' ? this.world.fg[idx] : this.world.bg[idx];
       const def = getBlock(id);
       if (def) {
+        const reqHits = Number.isFinite(def.hardness) ? def.hardness : 3;
         this.drawCracks(
           ctx,
           tx * TILE_SIZE,
           ty * TILE_SIZE,
-          dmg.hits / def.hardness,
+          dmg.hits / reqHits,
           dmg.flashTimer > 0
         );
       }

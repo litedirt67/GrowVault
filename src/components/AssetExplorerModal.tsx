@@ -9,8 +9,9 @@ import {
   type BlockFolder,
 } from '../assets/blocks/index';
 import { canGiveItems } from '../game/roles';
-import type { HudSnapshot, Role } from '../game/types';
+import { getItemRarityStyle } from '../game/rarity';
 import { BlockIcon } from './BlockIcon';
+import type { HudSnapshot, Role } from '../game/types';
 
 interface AssetExplorerModalProps {
   role: Role;
@@ -58,6 +59,7 @@ export function AssetExplorerModal({
   const allowGive = canGiveItems(role);
   const savings =
     hud.rawBytes > 0 ? Math.max(0, Math.round((1 - hud.rleBytes / hud.rawBytes) * 100)) : 0;
+  const selRarity = getItemRarityStyle(selectedBlock.rarity);
 
   return (
     <div
@@ -210,6 +212,7 @@ export function AssetExplorerModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {visibleItems.map((block) => {
                   const isSelected = selectedBlock.id === block.id;
+                  const rarity = getItemRarityStyle(block.rarity);
                   return (
                     <button
                       key={block.id}
@@ -219,15 +222,22 @@ export function AssetExplorerModal({
                         isSelected ? 'gt-slot-active' : 'gt-slot'
                       }`}
                     >
-                      <div className="w-9 h-9 bg-[#092130] border border-[#7CE2F7]/35 rounded flex items-center justify-center shrink-0">
+                      <div
+                        className="w-9 h-9 rounded flex items-center justify-center shrink-0 border-2"
+                        style={{
+                          borderColor: rarity.borderColor,
+                          backgroundColor: rarity.badgeBg,
+                          boxShadow: `0 0 6px ${rarity.glowColor}`,
+                        }}
+                      >
                         <BlockIcon blockId={block.id} size={26} />
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-[#FFF7E1] truncate">
                           {block.name}
                         </div>
-                        <div className="text-[10px] font-mono-num text-[#B6E4F3] truncate">
-                          #{block.id} · R{block.rarity}
+                        <div className="text-[10px] font-mono-num truncate" style={{ color: rarity.textColor }}>
+                          #{block.id} · R{block.rarity} ({rarity.label})
                           {block.isDoor ? ' · Door' : block.isLock ? ' · Lock' : block.isFarmable ? ' · Farm' : ''}
                         </div>
                       </div>
@@ -242,15 +252,22 @@ export function AssetExplorerModal({
           <div className="w-full md:w-72 border-t-2 md:border-t-0 md:border-l-2 border-[#071924] bg-[rgba(10,36,52,0.92)] p-4 flex flex-col justify-between gap-4 shrink-0">
             <div className="space-y-3">
               <div className="flex items-center gap-3">
-                <div className="w-16 h-16 gv-surface-deep rounded-lg flex items-center justify-center">
+                <div
+                  className="w-16 h-16 rounded-xl flex items-center justify-center border-2 shrink-0"
+                  style={{
+                    borderColor: selRarity.borderColor,
+                    backgroundColor: selRarity.badgeBg,
+                    boxShadow: `0 0 10px ${selRarity.glowColor}`,
+                  }}
+                >
                   <BlockIcon blockId={selectedBlock.id} size={44} />
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-display font-bold text-base text-[#FFF3D1] truncate">
                     {selectedBlock.name}
                   </h3>
-                  <div className="font-mono-num text-[11px] text-[#FDE68A]">
-                    ID #{selectedBlock.id} · {selectedBlock.code}
+                  <div className="font-mono-num text-[11px]" style={{ color: selRarity.textColor }}>
+                    ID #{selectedBlock.id} · {selRarity.label} (R{selectedBlock.rarity})
                   </div>
                 </div>
               </div>

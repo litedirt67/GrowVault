@@ -108,6 +108,10 @@ export function canClearWorld(role: Role): boolean {
   return hasMinRole(role, 'admin');
 }
 
+export function canBreakBedrockOrExit(role: Role): boolean {
+  return hasMinRole(role, 'moderator');
+}
+
 export function canEditWorld(
   role: Role,
   actorId: string,

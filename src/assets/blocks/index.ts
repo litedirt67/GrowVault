@@ -67,7 +67,8 @@ export const BLOCK_FOLDERS: readonly BlockFolderManifest[] = [
 export const ALL_BLOCKS: readonly BlockDefinition[] = BLOCK_FOLDERS.flatMap((f) => f.blocks);
 
 export function canBlockHaveSeed(block: BlockDefinition): boolean {
-  return !block.isLock && !block.isSeed && Number.isFinite(block.hardness);
+  if (block.isLock || block.isSeed) return false;
+  return true;
 }
 
 /** Auto-generated Growtopia-style Seed items (ID = 1000 + block.id, stays <= 9999 for Firestore rules) */
