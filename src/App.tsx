@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { getBlock, isSeedId } from './assets/blocks/index';
+import {
+  getBlock,
+  isGaiaBeaconBlock,
+  isGearSeedId,
+  isMagplantBlock,
+  isSeedId,
+  isUnstableTesseractBlock,
+} from './assets/blocks/index';
 import { soundEngine } from './assets/audio/soundEngine';
 import { auth, googleProvider } from './firebase/config';
 import {
@@ -16,6 +23,8 @@ import {
 } from './firebase/syncService';
 import { parseWorldBackup, serializeWorldBackup } from './game/backup';
 import { parseAndExecuteCommand } from './game/commands';
+import { getCollectorLabel, type CollectorMachineData } from './game/collectors';
+import { isDisplayBoxBlock, type DisplayBoxData } from './game/displayBox';
 import { parseDoorDestination, type DoorConfig } from './game/doors';
 import { GrowVaultEngine } from './game/engine';
 import {
@@ -25,6 +34,8 @@ import {
   createStarterVaultStorage,
   depositToVault,
   getItemCount,
+  MAX_BACKPACK_SLOTS,
+  MAX_STACK_BACKPACK,
   removeFromBackpack,
   sortBackpack,
   withdrawFromVault,
@@ -33,19 +44,35 @@ import {
 import type { PlacedLock } from './game/locks';
 import { canEditWorld, getRoleRank, hasMinRole, ROLE_META } from './game/roles';
 import {
+  buyGearSeed,
   buyShopOffer,
+  computeTrashGemRefund,
   convertLockCurrency,
+  getSupporterUpgradeCost,
   type AvatarAccessory,
   type LockConversionKind,
 } from './game/shop';
+import {
+  buyWearable as buyWearableItem,
+  getAllWearableIds,
+  getEquipDramaticEffect,
+  getStarterEquippedGear,
+  getStarterOwnedWearables,
+  getWearable,
+  sanitizeStoredWearables,
+  type EquippedGear,
+  type VfxQuality,
+} from './game/wearables';
 import { generateWorld, sanitizeWorldName } from './game/worldGen';
 import type {
   ChatMessage,
+  FishCatchEvent,
   GamePhase,
   HudSnapshot,
   InventorySlot,
   Role,
   StorageSlot,
+  SupporterTier,
   ToolMode,
   WorldData,
   WorldSummary,
@@ -57,16 +84,23 @@ import {
   type AuthServerStatus,
   type VaultAccountSummary,
 } from './components/AuthSecurityModal';
+import { CollectorModal } from './components/CollectorModal';
+import { DisplayBoxModal } from './components/DisplayBoxModal';
 import { DoorEditModal } from './components/DoorEditModal';
 import { HudOverlay } from './components/HudOverlay';
 import { InventoryModal, type InventoryTabKey } from './components/InventoryModal';
 import { LockEditModal } from './components/LockEditModal';
-import { PauseModal } from './components/PauseModal';
+import { PauseModal, type TouchControlMode } from './components/PauseModal';
 import { SignEditModal } from './components/SignEditModal';
-import { TitleOverlay } from './components/TitleOverlay';
+import { TitleOverlay, type TitleStage } from './components/TitleOverlay';
 import { WorldBrowserModal } from './components/WorldBrowserModal';
+import type { NpcActor, NpcKind } from './game/npc';
+import { GrowVaultRealtimeClient, type PrivateServerInfo } from './game/realtimeClient';
+import { NativeAppModal, type HubTab } from './components/NativeAppModal';
+import { NpcModal } from './components/NpcModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
-type ActiveModal = null | 'inventory' | 'assets' | 'worlds' | 'security';
+type ActiveModal = null | 'inventory' | 'assets' | 'worlds' | 'security' | 'native_app';
 
 const WEATHER_CYCLE: readonly WorldTheme[] = ['daylight', 'sunset', 'night', 'harvest', 'crystal'];
 
@@ -82,13 +116,62 @@ function getInitialWorldParam(): string {
   return sanitizeWorldName(params.get('world') || '') || 'START';
 }
 
+function getInitialServerParam(): string {
+  if (typeof window === 'undefined') return 'OFFICIAL';
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get('server') || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+  return raw || 'OFFICIAL';
+}
+
+function getNpcRewardStorageKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `gv_npc_rewards_${y}-${m}-${d}`;
+}
+
 export default function App() {
   const initialAutostart = useMemo(() => shouldAutostart(), []);
   const initialWorldName = useMemo(() => getInitialWorldParam(), []);
+  const initialServerCode = useMemo(() => getInitialServerParam(), []);
 
   const [phase, setPhase] = useState<GamePhase>(initialAutostart ? 'playing' : 'title');
+  const [titleStage, setTitleStage] = useState<TitleStage>('splash');
+  const [recentWorlds, setRecentWorlds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('gv_recent_worlds_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((v): v is string => typeof v === 'string').slice(0, 8);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return ['START', 'BUYWL', 'FARM'];
+  });
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [nativeAppInitialTab, setNativeAppInitialTab] = useState<HubTab>('servers');
   const [inventoryInitialTab, setInventoryInitialTab] = useState<InventoryTabKey>('backpack');
+  const [activeNpc, setActiveNpc] = useState<NpcActor | null>(null);
+  const [claimedNpcIds, setClaimedNpcIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(getNpcRewardStorageKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [serverCode, setServerCode] = useState<string>(initialServerCode);
+  const [serverPasscode, setServerPasscode] = useState<string | undefined>(undefined);
+  const [activeServer, setActiveServer] = useState<PrivateServerInfo | null>(null);
+  const [wsStatus, setWsStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [wsLatencyMs, setWsLatencyMs] = useState<number | undefined>(undefined);
+  const [remotePeersCount, setRemotePeersCount] = useState<number>(0);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPrefill, setChatPrefill] = useState('');
   const [muted, setMuted] = useState(false);
@@ -109,6 +192,17 @@ export default function App() {
     blockId: number;
     canEdit: boolean;
   } | null>(null);
+  const [editingDisplayBox, setEditingDisplayBox] = useState<{
+    box: DisplayBoxData;
+    canEdit: boolean;
+  } | null>(null);
+  const [editingCollector, setEditingCollector] = useState<{
+    machine: CollectorMachineData;
+    allMachines: CollectorMachineData[];
+    canEdit: boolean;
+  } | null>(null);
+  const [fishCatchBanner, setFishCatchBanner] = useState<FishCatchEvent | null>(null);
+  const fishCatchTimerRef = useRef<number | null>(null);
 
   // Player inventory, vault storage, currency & avatar cosmetics
   const [backpack, setBackpack] = useState<InventorySlot[]>(() => createStarterBackpack());
@@ -118,6 +212,43 @@ export default function App() {
   const [level, setLevel] = useState<number>(1);
   const [avatarColor, setAvatarColor] = useState<string>('#2563EB');
   const [avatarAccessory, setAvatarAccessory] = useState<AvatarAccessory>('none');
+
+  // V3.7 Equipable Wearables (7 slots, persisted safely in localStorage)
+  const initialWearables = useMemo(() => {
+    try {
+      const raw = window.localStorage.getItem('gv_wearables_v1');
+      if (raw) return sanitizeStoredWearables(JSON.parse(raw));
+    } catch {
+      // ignore storage failures
+    }
+    return {
+      owned: getStarterOwnedWearables(),
+      equipped: getStarterEquippedGear(),
+    };
+  }, []);
+  const [ownedWearables, setOwnedWearables] = useState<string[]>(initialWearables.owned);
+  const [equippedGear, setEquippedGear] = useState<EquippedGear>(initialWearables.equipped);
+  const [supporterTier, setSupporterTier] = useState<SupporterTier>(() => {
+    if (typeof window === 'undefined') return 'none';
+    try {
+      const raw = window.localStorage.getItem('gv_supporter_tier_v1');
+      if (raw === 'supporter' || raw === 'super_supporter') return raw;
+    } catch {
+      // ignore storage failures
+    }
+    return 'none';
+  });
+  const supporterTierRef = useRef<SupporterTier>(supporterTier);
+  supporterTierRef.current = supporterTier;
+
+  // V3.7 Action Menu Settings (touch controls, dramatic VFX intensity, camera zoom)
+  const [touchMode, setTouchMode] = useState<TouchControlMode>('auto');
+  const [vfxQuality, setVfxQuality] = useState<VfxQuality>('normal');
+  const [cameraZoom, setCameraZoom] = useState<number>(1.45);
+  const [securityModalPreset, setSecurityModalPreset] = useState<{
+    tab: 'auth' | 'security' | 'roles' | 'termux';
+    authMode: 'login' | 'register';
+  }>({ tab: 'auth', authMode: 'login' });
 
   // Tool & Hotbar selection
   const [toolMode, setToolMode] = useState<ToolMode>('fist');
@@ -138,11 +269,24 @@ export default function App() {
 
   const [customNick, setCustomNick] = useState<string | null>(null);
   const [broadcastBanner, setBroadcastBanner] = useState<{
-    scope: 'sb' | 'mod' | 'server';
+    scope: 'sb' | 'mod' | 'server' | 'legendary' | 'mythic';
     sender: string;
     text: string;
+    fishId?: string;
   } | null>(null);
   const broadcastTimerRef = useRef<number | null>(null);
+  const showBroadcastBannerRef = useRef<
+    (
+      scope: 'sb' | 'mod' | 'server' | 'legendary' | 'mythic',
+      sender: string,
+      text: string,
+      fishId?: string,
+      durationMs?: number
+    ) => void
+  >(() => {});
+  const toggleEquipWearableRef = useRef<(id: string) => void>(() => {});
+  const equippedGearRef = useRef<EquippedGear>({});
+  const ownedWearablesRef = useRef<string[]>([]);
 
   // Effective identity merges Firebase + Server Vault safely using highest verified role
   const actorId = firebaseUser?.uid ?? vaultAccount?.id ?? 'guest_local';
@@ -167,13 +311,18 @@ export default function App() {
     rawBytes: 64 * 36 * 4,
     blocksBroken: 0,
     blocksPlaced: 0,
+    hp: 100,
+    maxHp: 100,
+    isDead: false,
+    respawnTimer: 0,
+    fishingState: 'idle',
   });
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'welcome-1',
       sender: 'System',
-      text: 'GrowVault V2.01 siap! 232 blok & seed · Tarik ▲ Tas [I] · Tanam & splice 2 seed · Wrench [E] edit Lock/Door · /help.',
+      text: 'GrowVault V5.1 · 7.209 item · BGL #7188 · Magplant #5638 · /help',
       kind: 'system',
       timestamp: Date.now(),
     },
@@ -196,24 +345,33 @@ export default function App() {
   const firebaseUserRef = useRef(firebaseUser);
   const vaultTokenRef = useRef(vaultToken);
   const currentWorldNameRef = useRef(initialWorldName);
+  const realtimeRef = useRef<GrowVaultRealtimeClient | null>(null);
+  const activeServerRef = useRef<PrivateServerInfo | null>(null);
+  const avatarAccessoryRef = useRef<AvatarAccessory>(avatarAccessory);
+  const lastMoveSentRef = useRef<string>('');
+  const joinedServerMotdRef = useRef<string>('');
 
   backpackRef.current = backpack;
   gemsRef.current = gems;
   xpRef.current = xp;
   levelRef.current = level;
   avatarColorRef.current = avatarColor;
+  avatarAccessoryRef.current = avatarAccessory;
   playerNameRef.current = playerName;
   actorIdRef.current = actorId;
   effectiveRoleRef.current = effectiveRole;
   firebaseUserRef.current = firebaseUser;
   vaultTokenRef.current = vaultToken;
+  activeServerRef.current = activeServer;
 
   const pushChat = useCallback(
     (
       text: string,
       kind: ChatMessage['kind'] = 'system',
       sender: string = 'System',
-      role?: Role
+      role?: Role,
+      badge?: string,
+      msgSupporterTier?: SupporterTier
     ) => {
       setChatMessages((prev) => {
         const next: ChatMessage[] = [
@@ -222,8 +380,10 @@ export default function App() {
             id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             sender,
             role,
+            supporterTier: msgSupporterTier,
             text,
             kind,
+            badge,
             timestamp: Date.now(),
           },
         ];
@@ -246,9 +406,26 @@ export default function App() {
         editingSign !== null ||
         editingLock !== null ||
         editingDoor !== null ||
+        editingDisplayBox !== null ||
+        editingCollector !== null ||
         chatOpen
     );
-  }, [activeModal, editingSign, editingLock, editingDoor, chatOpen]);
+  }, [
+    activeModal,
+    editingSign,
+    editingLock,
+    editingDoor,
+    editingDisplayBox,
+    editingCollector,
+    chatOpen,
+  ]);
+
+  // If the linked Magplant Remote disappears (broken / world changed / unlinked), exit remote mode cleanly
+  useEffect(() => {
+    if (toolMode === 'magplant_remote' && !hud.activeRemote) {
+      setToolMode('fist');
+    }
+  }, [toolMode, hud.activeRemote]);
 
   // Keep engine player identity synced
   useEffect(() => {
@@ -259,6 +436,40 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setAvatarAccessory(avatarAccessory);
   }, [avatarAccessory]);
+
+  // Persist & silently sync V3.7 wearables, VFX quality & camera zoom to engine
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'gv_wearables_v1',
+        JSON.stringify({ owned: ownedWearables, equipped: equippedGear })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [ownedWearables, equippedGear]);
+
+  useEffect(() => {
+    engineRef.current?.setEquippedGear(equippedGear);
+  }, [equippedGear]);
+
+  // Persist & sync Supporter / Super Supporter tier (localStorage keeps Firestore rules intact)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('gv_supporter_tier_v1', supporterTier);
+    } catch {
+      // ignore storage quota errors
+    }
+    engineRef.current?.setSupporterTier(supporterTier);
+  }, [supporterTier]);
+
+  useEffect(() => {
+    engineRef.current?.setVfxQuality(vfxQuality);
+  }, [vfxQuality]);
+
+  useEffect(() => {
+    engineRef.current?.setCameraZoom(cameraZoom);
+  }, [cameraZoom]);
 
   // Keep engine tool synced
   useEffect(() => {
@@ -351,7 +562,9 @@ export default function App() {
         setHud(snapshot);
       },
       onGainGems: (amount) => {
-        setGems((prev) => prev + amount);
+        const mult = activeServerRef.current?.gemMultiplier ?? 1;
+        const scaled = mult > 1 ? Math.max(1, Math.round(amount * mult)) : amount;
+        setGems((prev) => prev + scaled);
         setXp((prev) => {
           const next = prev + amount;
           const nextLvl = Math.min(200, 1 + Math.floor(next / 250));
@@ -394,6 +607,66 @@ export default function App() {
       onSystemMessage: (text, kind) => {
         pushChat(text, kind);
       },
+      onFishCatch: (ev) => {
+        setFishCatchBanner(ev);
+        if (fishCatchTimerRef.current) window.clearTimeout(fishCatchTimerRef.current);
+        fishCatchTimerRef.current = window.setTimeout(() => {
+          setFishCatchBanner((cur) => (cur?.id === ev.id ? null : cur));
+        }, ev.durationMs);
+
+        if (ev.globalAnnounce && (ev.tier === 'legendary' || ev.tier === 'mythic')) {
+          const tierTag = ev.tier === 'mythic' ? 'MYTHIC' : 'LEGENDARY';
+          const worldLabel = ev.worldName ?? currentWorldNameRef.current ?? 'START';
+          const bonusDef = ev.bonusBlockId ? getBlock(ev.bonusBlockId) : null;
+          const bonusSuffix = bonusDef ? ` +${ev.bonusBlockCount ?? 1}x ${bonusDef.name}` : '';
+          pushChat(
+            `[${tierTag}] ${playerNameRef.current} mendapatkan ikan legendaris ${ev.name} (${ev.weight} lb, R${ev.rarity}) di world ${worldLabel}! (+${ev.gemsReward.toLocaleString('id-ID')} Gems${bonusSuffix})`,
+            'global',
+            playerNameRef.current,
+            undefined,
+            tierTag
+          );
+          showBroadcastBannerRef.current(
+            ev.tier,
+            playerNameRef.current,
+            `mendapatkan ikan legendaris ${ev.name} (${ev.weight} lb, R${ev.rarity}) di world ${worldLabel}!`,
+            ev.fishId,
+            7500
+          );
+        }
+      },
+      onGainWearable: (wearableId) => {
+        const item = getWearable(wearableId);
+        if (!item) return;
+        const alreadyOwned = ownedWearablesRef.current.includes(item.id);
+        if (!alreadyOwned) {
+          const nextOwned = [...ownedWearablesRef.current, item.id];
+          ownedWearablesRef.current = nextOwned;
+          setOwnedWearables(nextOwned);
+          const fx = getEquipDramaticEffect(item.rarity);
+          soundEngine.play(fx.soundName);
+          engineRef.current?.showPlayerFloatingText(`GEAR BARU: ${item.name}!`, '#FDE047');
+          pushChat(
+            `PANEN GEAR BARU: ${item.name} (R${item.rarity})! Buka Wardrobe (/gear) untuk memakai.`,
+            'success'
+          );
+        } else {
+          const bonusGems = Math.max(30, Math.round((item.costGems || 120) * 0.25));
+          const nextGems = gemsRef.current + bonusGems;
+          gemsRef.current = nextGems;
+          setGems(nextGems);
+          soundEngine.play('gem');
+          engineRef.current?.showPlayerFloatingText(
+            `+${bonusGems.toLocaleString('id-ID')} Gems [GEAR]`,
+            '#6EE7B7'
+          );
+          pushChat(
+            `Panen ${item.name} (sudah dimiliki) -> konversi +${bonusGems.toLocaleString('id-ID')} Gems!`,
+            'success'
+          );
+          schedulePlayerCloudSave();
+        }
+      },
       onInspectTile: (tx, ty, fgId, bgId) => {
         const eng = engineRef.current;
         const w = eng?.getWorld();
@@ -405,6 +678,61 @@ export default function App() {
           : true;
 
         const fgDef = fgId ? getBlock(fgId) : null;
+
+        // Interactive Display Box (#19) & Mannequin (#96, #145) Showcase Editor
+        if (isDisplayBoxBlock(fgId) && eng) {
+          const box = eng.getDisplayBoxAt(tx, ty);
+          const canManageBox =
+            editable ||
+            hasMinRole(effectiveRoleRef.current, 'admin') ||
+            box.ownerId === actorIdRef.current;
+          setChatOpen(false);
+          setInventoryDrawerOpen(false);
+          setEditingDisplayBox({ box, canEdit: canManageBox });
+          soundEngine.play('command');
+          return;
+        }
+
+        // Tackle Box (#143) quick-equips best owned Fishing Rod!
+        if (fgId === 143) {
+          const curHand = getWearable(equippedGearRef.current.hand);
+          if (curHand?.subtype !== 'rod') {
+            const bestRod =
+              ownedWearablesRef.current.includes('rod_mythic')
+                ? 'rod_mythic'
+                : ownedWearablesRef.current.includes('rod_gold')
+                ? 'rod_gold'
+                : 'rod_wood';
+            toggleEquipWearableRef.current(bestRod);
+          } else {
+            setToolMode('rod');
+            setSelectedBlockId(null);
+            soundEngine.play('command');
+          }
+          pushChat('Tackle Box dibuka! Pancingan [R] aktif — klik blok Air (#36) untuk memancing.', 'success');
+          return;
+        }
+
+        // Magplant 5000 (#146 / #5638) & GAUT (#147 Gaia's Beacon / #148 Unstable Tesseract) Inspector
+        if (
+          (isMagplantBlock(fgId) || isGaiaBeaconBlock(fgId) || isUnstableTesseractBlock(fgId)) &&
+          eng
+        ) {
+          const machine = eng.getCollectorAt(tx, ty);
+          const canManageMachine =
+            editable ||
+            hasMinRole(effectiveRoleRef.current, 'admin') ||
+            machine.ownerId === actorIdRef.current;
+          setChatOpen(false);
+          setInventoryDrawerOpen(false);
+          setEditingCollector({
+            machine,
+            allMachines: eng.listWorldCollectors(),
+            canEdit: canManageMachine,
+          });
+          soundEngine.play('command');
+          return;
+        }
 
         // V2.01 Interactive Wrench [E] Lock Editor (Small/Big/Huge/Builder/WL/DL/BGL/Emerald/Royal)
         if (fgDef?.isLock && eng) {
@@ -483,24 +811,24 @@ export default function App() {
         }
         if (fgId === 150) {
           const roll = Math.floor(Math.random() * 6) + 1;
-          pushChat(`🎲 ${playerNameRef.current} melempar Dice Block → ${roll}!`, 'system');
+          pushChat(`[DICE] ${playerNameRef.current} melempar Dice Block -> ${roll}!`, 'system');
           soundEngine.play('gem');
           return;
         }
         if (fgId === 151) {
           const spin = Math.floor(Math.random() * 37);
-          pushChat(`🎡 ${playerNameRef.current} memutar Roulette Wheel → ${spin}!`, 'system');
+          pushChat(`[ROULETTE] ${playerNameRef.current} memutar Roulette Wheel -> ${spin}!`, 'system');
           soundEngine.play('gem');
           return;
         }
         if (fgId === 152) {
           const notes = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
-          pushChat(`♪ Piano Note Block memainkan nada ${notes[(tx + ty) % notes.length]}!`, 'system');
+          pushChat(`[NOTE] Piano Note Block memainkan nada ${notes[(tx + ty) % notes.length]}!`, 'system');
           soundEngine.play('gem');
           return;
         }
         if (fgId === 154 && w) {
-          pushChat(`💓 Heart Monitor: Pemilik ${w.ownerName} · Status: ONLINE · World ${w.name}.`, 'success');
+          pushChat(`[HEART] Heart Monitor: Pemilik ${w.ownerName} · Status: ONLINE · World ${w.name}.`, 'success');
           soundEngine.play('command');
           return;
         }
@@ -508,15 +836,18 @@ export default function App() {
           const info = eng.getTreeInfo(tx, ty);
           const parent = getBlock(info.blockId);
           const pct = Math.round(info.progress * 100);
-          const badge = info.spliced ? ' [SPLICED]' : '';
+          const isGearTree = isGearSeedId(fgId);
+          const badge = isGearTree ? ' [GEAR TREE]' : info.spliced ? ' [SPLICED]' : '';
+          const treeLabel = isGearTree
+            ? `${(parent?.name ?? 'Gear').replace(/ Seed$/, '')} Tree`
+            : `${parent?.name ?? 'Growtopia'} Tree`;
           const status =
             info.stage === 'mature'
-              ? `MATANG (${info.fruitCount} buah siap panen!)`
+              ? isGearTree
+                ? 'MATANG (panen untuk buka Gear / bonus Gems!)'
+                : `MATANG (${info.fruitCount} buah siap panen!)`
               : `${info.stage === 'sprout' ? 'Tunas' : 'Benih'} ${pct}% · sisa ${info.remainingText}`;
-          pushChat(
-            `${parent?.name ?? 'Growtopia'} Tree${badge} (${tx},${ty}) · ${status}`,
-            'system'
-          );
+          pushChat(`${treeLabel}${badge} (${tx},${ty}) · ${status}`, 'system');
           return;
         }
         if (fgId === 32 && eng) {
@@ -565,6 +896,15 @@ export default function App() {
         }
         void visitWorldRef.current(parsed.worldName, parsed.targetId);
       },
+      onInteractNpc: (npc) => {
+        setChatOpen(false);
+        setInventoryDrawerOpen(false);
+        setActiveNpc(npc);
+        soundEngine.play('command');
+      },
+      onTileDelta: (tx, ty, fg, bg) => {
+        realtimeRef.current?.sendTileUpdate(tx, ty, fg, bg);
+      },
     });
 
     engineRef.current = engine;
@@ -581,6 +921,200 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Real-time WebSocket Private Server Hub client
+  useEffect(() => {
+    const validNpcKinds = new Set<NpcKind>(['merchant', 'helper', 'bot', 'guard', 'farmer']);
+    const client = new GrowVaultRealtimeClient({
+      onStatusChange: (status, latency) => {
+        setWsStatus(status);
+        if (typeof latency === 'number') setWsLatencyMs(latency);
+        if (status === 'disconnected') {
+          setRemotePeersCount(0);
+          engineRef.current?.clearRemotePlayers();
+        }
+      },
+      onJoined: (data) => {
+        setActiveServer(data.server);
+        engineRef.current?.setServerModifiers(data.server.gemMultiplier, data.server.speedMultiplier);
+        engineRef.current?.clearRemotePlayers();
+        for (const delta of data.deltas) {
+          engineRef.current?.applyRemoteTileDelta(delta.tx, delta.ty, delta.fg, delta.bg);
+        }
+        for (const peer of data.peers) {
+          engineRef.current?.upsertRemotePlayer(peer);
+        }
+        setRemotePeersCount(data.peers.length);
+        const key = `${data.server.code}:${data.worldName}`;
+        if (joinedServerMotdRef.current !== key) {
+          joinedServerMotdRef.current = key;
+          pushChat(
+            `[SERVER ${data.server.code}] ${data.server.name} · ${data.server.gemMultiplier}x Gems · ${data.server.motd}`,
+            'success'
+          );
+        }
+      },
+      onPeerJoin: (peer) => {
+        engineRef.current?.upsertRemotePlayer(peer);
+        setRemotePeersCount((c) => c + 1);
+        pushChat(`${peer.name} masuk ke world ini.`, 'system');
+      },
+      onPeerMove: (peer) => {
+        engineRef.current?.upsertRemotePlayer(peer);
+      },
+      onPeerLeave: (id, name) => {
+        engineRef.current?.removeRemotePlayer(id);
+        setRemotePeersCount((c) => Math.max(0, c - 1));
+        pushChat(`${name} keluar dari world.`, 'system');
+      },
+      onTileUpdate: (tx, ty, fg, bg) => {
+        engineRef.current?.applyRemoteTileDelta(tx, ty, fg, bg);
+      },
+      onChat: (msg) => {
+        if (msg.id && msg.id === client.selfId) return;
+        pushChat(msg.text, 'chat', msg.sender, msg.role);
+        if (msg.id) {
+          engineRef.current?.showRemotePlayerChat(msg.id, msg.text);
+        }
+      },
+      onBotSpawn: (payload) => {
+        const k = validNpcKinds.has(payload.kind as NpcKind) ? (payload.kind as NpcKind) : 'bot';
+        const npc = engineRef.current?.spawnCustomNpc(k, payload.name, payload.tx);
+        if (npc) {
+          pushChat(`[BOT] ${npc.name} muncul di world${payload.by ? ` (oleh ${payload.by})` : ''}.`, 'system');
+        }
+      },
+      onServerSettings: (server) => {
+        setActiveServer(server);
+        engineRef.current?.setServerModifiers(server.gemMultiplier, server.speedMultiplier);
+      },
+      onServerClosed: (code) => {
+        pushChat(`Private server ${code} ditutup. Kembali ke OFFICIAL.`, 'warning');
+        setServerCode('OFFICIAL');
+        setServerPasscode(undefined);
+        joinedServerMotdRef.current = '';
+      },
+      onError: (message) => {
+        pushChat(`[SERVER] ${message}`, 'error');
+      },
+    });
+    realtimeRef.current = client;
+    return () => {
+      client.disconnect();
+      realtimeRef.current = null;
+    };
+  }, [pushChat]);
+
+  // Keep WebSocket room synced with active server & world while playing
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    const client = realtimeRef.current;
+    if (!client) return;
+    const st = engineRef.current?.getPlayerNetState();
+    client.connectAndJoin({
+      serverCode,
+      worldName: hud.worldName,
+      name: playerName,
+      role: effectiveRole,
+      avatarColor,
+      accessory: avatarAccessory,
+      passcode: serverPasscode,
+      x: st?.x ?? 0,
+      y: st?.y ?? 0,
+    });
+  }, [phase, serverCode, serverPasscode, hud.worldName, playerName, effectiveRole, avatarColor, avatarAccessory]);
+
+  // Throttled 10Hz position broadcast while playing
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    const id = window.setInterval(() => {
+      const client = realtimeRef.current;
+      const eng = engineRef.current;
+      if (!client || !client.connected || !eng) return;
+      const st = eng.getPlayerNetState();
+      const sig = `${Math.round(st.x)},${Math.round(st.y)},${Math.round(st.vx)},${Math.round(st.vy)},${st.facing},${st.punching ? 1 : 0}`;
+      if (sig === lastMoveSentRef.current) return;
+      lastMoveSentRef.current = sig;
+      client.sendMove(st);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [phase]);
+
+  const handleJoinServer = useCallback(
+    (code: string, passcode?: string) => {
+      const cleaned = code.trim().toUpperCase();
+      if (!cleaned) return;
+      joinedServerMotdRef.current = '';
+      setServerCode(cleaned);
+      setServerPasscode(passcode);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (cleaned === 'OFFICIAL') url.searchParams.delete('server');
+        else url.searchParams.set('server', cleaned);
+        window.history.replaceState({}, '', url.toString());
+      }
+      pushChat(`Menghubungkan ke server ${cleaned}...`, 'system');
+    },
+    [pushChat]
+  );
+
+  const handleSpawnBot = useCallback(
+    (kind: NpcKind, name?: string) => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const st = eng.getPlayerNetState();
+      const tx = Math.floor(st.x / 32) + 2;
+      if (realtimeRef.current?.connected) {
+        realtimeRef.current.sendSpawnBot(kind, name, tx);
+      } else {
+        const npc = eng.spawnCustomNpc(kind, name, tx);
+        pushChat(`[BOT] ${npc.name} muncul di dekatmu.`, 'success');
+      }
+      soundEngine.play('command');
+    },
+    [pushChat]
+  );
+
+  const handleClearCustomBots = useCallback(() => {
+    const removed = engineRef.current?.clearCustomNpcs() ?? 0;
+    pushChat(
+      removed > 0 ? `${removed} bot tambahan dibersihkan.` : 'Tidak ada bot tambahan untuk dibersihkan.',
+      'system'
+    );
+  }, [pushChat]);
+
+  const handleClaimNpcReward = useCallback(
+    (npc: NpcActor) => {
+      if (claimedNpcIds.includes(npc.id)) return;
+      const nextClaimed = [...claimedNpcIds, npc.id];
+      setClaimedNpcIds(nextClaimed);
+      try {
+        window.localStorage.setItem(getNpcRewardStorageKey(), JSON.stringify(nextClaimed));
+      } catch {
+        // ignore storage failures
+      }
+      const mult = activeServerRef.current?.gemMultiplier ?? 1;
+      const rewardGems = Math.max(1, Math.round(npc.rewardGems * mult));
+      setGems((prev) => prev + rewardGems);
+      if (npc.rewardBlockId) {
+        const qty = npc.rewardBlockCount ?? 1;
+        setBackpack((prev) => addToBackpack(prev, npc.rewardBlockId!, qty).slots);
+        const def = getBlock(npc.rewardBlockId);
+        pushChat(
+          `[NPC] ${npc.name} memberimu +${rewardGems.toLocaleString('id-ID')} Gems & ${qty}x ${def?.name ?? 'Item'}!`,
+          'success'
+        );
+      } else {
+        pushChat(
+          `[NPC] ${npc.name} memberimu +${rewardGems.toLocaleString('id-ID')} Gems!`,
+          'success'
+        );
+      }
+      soundEngine.play('gem');
+      schedulePlayerCloudSave();
+    },
+    [claimedNpcIds, pushChat, schedulePlayerCloudSave]
+  );
 
   // Firebase Auth listener
   useEffect(() => {
@@ -649,10 +1183,10 @@ export default function App() {
   }, [firebaseUser, pushChat]);
 
   useEffect(() => {
-    if (activeModal === 'worlds' && firebaseUser) {
+    if ((activeModal === 'worlds' || (phase === 'title' && titleStage === 'world_select')) && firebaseUser) {
       void handleRefreshCloudWorlds();
     }
-  }, [activeModal, firebaseUser, handleRefreshCloudWorlds]);
+  }, [activeModal, phase, titleStage, firebaseUser, handleRefreshCloudWorlds]);
 
   const handleStartGame = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -666,6 +1200,18 @@ export default function App() {
     soundEngine.play('command');
   }, []);
 
+  const recordRecentWorld = useCallback((worldName: string) => {
+    setRecentWorlds((prev) => {
+      const next = [worldName, ...prev.filter((w) => w !== worldName)].slice(0, 8);
+      try {
+        window.localStorage.setItem('gv_recent_worlds_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const handleVisitWorld = useCallback(
     async (rawName: string, targetDoorId?: string) => {
       const clean = sanitizeWorldName(rawName);
@@ -676,6 +1222,7 @@ export default function App() {
       // Save current world into local cache first
       const prev = engine.getWorld();
       localWorldCacheRef.current.set(prev.name, prev);
+      recordRecentWorld(clean);
 
       // Prefer Firebase cloud copy if signed in
       if (firebaseUserRef.current) {
@@ -706,7 +1253,7 @@ export default function App() {
       pushChat(`Memasuki world ${nextWorld.name}.`, 'system');
       schedulePlayerCloudSave();
     },
-    [actorId, playerName, pushChat, schedulePlayerCloudSave]
+    [actorId, playerName, pushChat, recordRecentWorld, schedulePlayerCloudSave]
   );
 
   const visitWorldRef = useRef(handleVisitWorld);
@@ -780,6 +1327,72 @@ export default function App() {
         'success'
       );
       recordAudit('SHOP_PURCHASE', `${res.offer?.id} (${res.offer?.costGems} gems)`);
+      schedulePlayerCloudSave();
+    },
+    [pushChat, recordAudit, schedulePlayerCloudSave]
+  );
+
+  const handleBuyGearSeed = useCallback(
+    (wearableId: string) => {
+      const res = buyGearSeed(wearableId, gemsRef.current, backpackRef.current, 1);
+      if (!res.ok) {
+        soundEngine.play('error');
+        pushChat(res.reason || 'Gagal membeli seed gear.', 'warning');
+        return;
+      }
+      gemsRef.current = res.gems;
+      backpackRef.current = res.backpack;
+      setGems(res.gems);
+      setBackpack(res.backpack);
+      soundEngine.play('gem');
+      pushChat(
+        `Berhasil membeli 1x ${res.wearable?.name} Seed (-${(res.costGems ?? 0).toLocaleString('id-ID')} Gems). Tanam di atas blok untuk menumbuhkan Gear!`,
+        'success'
+      );
+      recordAudit('SHOP_GEAR_SEED', `${wearableId}_seed (${res.costGems ?? 0} gems)`);
+      schedulePlayerCloudSave();
+    },
+    [pushChat, recordAudit, schedulePlayerCloudSave]
+  );
+
+  const handleBuySupporter = useCallback(
+    (target: 'supporter' | 'super_supporter') => {
+      const cost = getSupporterUpgradeCost(supporterTierRef.current, target);
+      if (cost === null) {
+        pushChat('Status Supporter tersebut sudah aktif di akunmu.', 'system');
+        return;
+      }
+      if (gemsRef.current < cost) {
+        soundEngine.play('error');
+        pushChat(
+          `Gems tidak cukup untuk ${target === 'super_supporter' ? 'Super Supporter' : 'Supporter'} (butuh ${cost.toLocaleString('id-ID')}, saldo ${gemsRef.current.toLocaleString('id-ID')}).`,
+          'warning'
+        );
+        return;
+      }
+      const nextGems = gemsRef.current - cost;
+      gemsRef.current = nextGems;
+      supporterTierRef.current = target;
+      setGems(nextGems);
+      setSupporterTier(target);
+      engineRef.current?.setSupporterTier(target);
+      soundEngine.play(
+        target === 'super_supporter' ? 'equip_mythic' : getEquipDramaticEffect(60).soundName
+      );
+      if (target === 'super_supporter') {
+        engineRef.current?.showPlayerFloatingText('SUPER SUPPORTER [SS] AKTIF!', '#FDE047');
+        pushChat(
+          `Selamat! Kamu sekarang SUPER SUPPORTER [SS] (-${cost.toLocaleString('id-ID')} Gems)! Bonus aktif: Nickname BESAR emas berkilau + Trash dapat 50% Rarity Gems!`,
+          'success'
+        );
+      } else {
+        engineRef.current?.showPlayerFloatingText('SUPPORTER [SUP] AKTIF!', '#7DD3FC');
+        pushChat(
+          `Selamat! Kamu sekarang SUPPORTER [SUP] (-${cost.toLocaleString('id-ID')} Gems)! Bonus aktif: Trash item non-lock dapat 25% Rarity Gems!`,
+          'success'
+        );
+      }
+      recordAudit('BUY_SUPPORTER', `${target} (${cost} gems)`);
       schedulePlayerCloudSave();
     },
     [pushChat, recordAudit, schedulePlayerCloudSave]
@@ -886,14 +1499,97 @@ export default function App() {
         setInventoryInitialTab(modal);
         setActiveModal('inventory');
       } else if (modal === 'inventory') {
-        setInventoryInitialTab('backpack');
-        setActiveModal('inventory');
+        setActiveModal(null);
+        setInventoryDrawerOpen(true);
       } else {
+        if (modal === 'security') {
+          setSecurityModalPreset({ tab: 'auth', authMode: 'login' });
+        }
         setActiveModal(modal);
       }
     },
     []
   );
+
+  const handleToggleEquipWearable = useCallback(
+    (id: string) => {
+      const item = getWearable(id);
+      if (!item) return;
+      if (!ownedWearables.includes(id)) {
+        pushChat(`Kamu belum memiliki ${item.name}. Beli dulu di tab Gear & Avatar!`, 'warning');
+        return;
+      }
+      const already = equippedGear[item.slot] === id;
+      const next: EquippedGear = { ...equippedGear };
+      if (already) {
+        delete next[item.slot];
+        setEquippedGear(next);
+        soundEngine.play('unequip');
+        if (item.subtype === 'rod') {
+          engineRef.current?.cancelFishing();
+          setToolMode('fist');
+          setSelectedBlockId(null);
+        }
+        engineRef.current?.setEquippedGear(next, null);
+        pushChat(`Melepas ${item.name}.`, 'system');
+      } else {
+        next[item.slot] = id;
+        setEquippedGear(next);
+        engineRef.current?.setEquippedGear(next, id);
+        if (item.subtype === 'rod') {
+          setToolMode('rod');
+          setSelectedBlockId(null);
+        }
+        const fx = getEquipDramaticEffect(item.rarity);
+        if (fx.announceInChat) {
+          pushChat(
+            `[${fx.tier.toUpperCase()}] ${playerName} mengenakan ${item.name}!`,
+            'success'
+          );
+        } else {
+          pushChat(`Memakai ${item.name}.`, 'system');
+        }
+      }
+    },
+    [equippedGear, ownedWearables, playerName, pushChat]
+  );
+
+  equippedGearRef.current = equippedGear;
+  ownedWearablesRef.current = ownedWearables;
+  toggleEquipWearableRef.current = handleToggleEquipWearable;
+
+  const handleBuyWearable = useCallback(
+    (id: string) => {
+      const res = buyWearableItem(id, gems, ownedWearables);
+      if (!res.ok || !res.item) {
+        pushChat(res.error || 'Gagal membeli gear.', 'error');
+        soundEngine.play('error');
+        return;
+      }
+      setGems(res.gems);
+      setOwnedWearables(res.ownedIds);
+      const nextEq: EquippedGear = { ...equippedGear, [res.item.slot]: res.item.id };
+      setEquippedGear(nextEq);
+      engineRef.current?.setEquippedGear(nextEq, res.item.id);
+      if (res.item.subtype === 'rod') {
+        setToolMode('rod');
+        setSelectedBlockId(null);
+      }
+      pushChat(
+        `Berhasil membeli & memakai ${res.item.name} (-${res.item.costGems.toLocaleString('id-ID')} Gems)!`,
+        'success'
+      );
+      schedulePlayerCloudSave();
+    },
+    [equippedGear, gems, ownedWearables, pushChat, schedulePlayerCloudSave]
+  );
+
+  const handleUnlockAllWearables = useCallback(() => {
+    const allIds = getAllWearableIds();
+    setOwnedWearables(allIds);
+    soundEngine.play('equip_mythic');
+    pushChat(`Semua ${allIds.length} item Gear, Rod, Wing & Ances telah dibuka!`, 'success');
+  }, [pushChat]);
 
   const handleTouchChange = useCallback(
     (patch: { left?: boolean; right?: boolean; jump?: boolean; down?: boolean; action?: boolean }) => {
@@ -903,18 +1599,25 @@ export default function App() {
   );
 
   const showBroadcastBanner = useCallback(
-    (scope: 'sb' | 'mod' | 'server', sender: string, text: string) => {
-      setBroadcastBanner({ scope, sender, text });
+    (
+      scope: 'sb' | 'mod' | 'server' | 'legendary' | 'mythic',
+      sender: string,
+      text: string,
+      fishId?: string,
+      durationMs: number = 5500
+    ) => {
+      setBroadcastBanner({ scope, sender, text, fishId });
       if (broadcastTimerRef.current !== null) {
         window.clearTimeout(broadcastTimerRef.current);
       }
       broadcastTimerRef.current = window.setTimeout(() => {
         setBroadcastBanner(null);
         broadcastTimerRef.current = null;
-      }, 5500);
+      }, durationMs);
     },
     []
   );
+  showBroadcastBannerRef.current = showBroadcastBanner;
 
   const handleDropItem = useCallback(
     (blockId: number, amount: number) => {
@@ -924,6 +1627,7 @@ export default function App() {
         pushChat(`Item ${def?.name ?? `#${blockId}`} tidak ada di backpack.`, 'warning');
         return;
       }
+      backpackRef.current = slots;
       setBackpack(slots);
       if (selectedBlockId === blockId && getItemCount(slots, blockId) === 0) {
         setToolMode('fist');
@@ -943,13 +1647,41 @@ export default function App() {
         pushChat(`Item ${def?.name ?? `#${blockId}`} tidak ada di backpack.`, 'warning');
         return;
       }
+      backpackRef.current = slots;
       setBackpack(slots);
       if (selectedBlockId === blockId && getItemCount(slots, blockId) === 0) {
         setToolMode('fist');
         setSelectedBlockId(null);
       }
-      soundEngine.play('break');
-      pushChat(`Dibuang: ${removed}x ${def?.name ?? blockId}.`, 'system');
+      const tier = supporterTierRef.current;
+      const refund = computeTrashGemRefund(def, removed, tier);
+      if (refund > 0) {
+        const nextGems = gemsRef.current + refund;
+        gemsRef.current = nextGems;
+        setGems(nextGems);
+        soundEngine.play('gem');
+        const tierLabel = tier === 'super_supporter' ? 'SUPER SUPPORTER' : 'SUPPORTER';
+        engineRef.current?.showPlayerFloatingText(
+          `+${refund.toLocaleString('id-ID')} Gems [TRASH]`,
+          '#6EE7B7'
+        );
+        pushChat(
+          `Trash ${removed}x ${def?.name ?? blockId} -> +${refund.toLocaleString('id-ID')} Gems [${tierLabel}]!`,
+          'success'
+        );
+      } else if (def?.isLock) {
+        soundEngine.play('break');
+        pushChat(
+          `Dibuang: ${removed}x ${def.name} (0 Gems · Blok Lock tidak menghasilkan Gems).`,
+          'system'
+        );
+      } else {
+        soundEngine.play('break');
+        pushChat(
+          `Dibuang: ${removed}x ${def?.name ?? blockId} (0 Gems · Upgrade Supporter di Toko Gem untuk dapat Gems saat Trash).`,
+          'system'
+        );
+      }
       schedulePlayerCloudSave();
     },
     [pushChat, schedulePlayerCloudSave, selectedBlockId]
@@ -966,9 +1698,21 @@ export default function App() {
           soundEngine.play('error');
           return;
         }
-        pushChat(text, 'chat', playerName, effectiveRole);
+        pushChat(text, 'chat', playerName, effectiveRole, undefined, supporterTierRef.current);
         engineRef.current?.showSpeechBubble(text);
+        realtimeRef.current?.sendChat(text);
         soundEngine.play('place');
+        return;
+      }
+
+      if (text.toLowerCase().startsWith('/spawnbot')) {
+        const parts = text.split(/\s+/);
+        const rawKind = (parts[1] || 'bot').toLowerCase();
+        const allowed: NpcKind[] = ['merchant', 'helper', 'bot', 'guard', 'farmer'];
+        const kind: NpcKind = allowed.includes(rawKind as NpcKind) ? (rawKind as NpcKind) : 'bot';
+        const botName = parts.slice(2).join(' ').trim().slice(0, 20) || undefined;
+        pushChat(text, 'command');
+        handleSpawnBot(kind, botName);
         return;
       }
 
@@ -1230,6 +1974,56 @@ export default function App() {
         case 'heal':
           engine?.healPlayer();
           break;
+        case 'kill_self':
+          engine?.killPlayer('Menyerah (/kill)');
+          break;
+        case 'equip_rod': {
+          const curHand = getWearable(equippedGear.hand);
+          if (curHand?.subtype !== 'rod') {
+            const bestRod =
+              ownedWearables.includes('rod_mythic')
+                ? 'rod_mythic'
+                : ownedWearables.includes('rod_gold')
+                ? 'rod_gold'
+                : 'rod_wood';
+            handleToggleEquipWearable(bestRod);
+          } else {
+            setToolMode('rod');
+            setSelectedBlockId(null);
+          }
+          break;
+        }
+        case 'give_gear': {
+          if (eff.targetId === 'all') {
+            handleUnlockAllWearables();
+          } else {
+            const targetItem = getWearable(eff.targetId);
+            if (!targetItem) {
+              pushChat(`ID gear "${eff.targetId}" tidak ditemukan. Coba /givegear all.`, 'warning');
+            } else {
+              setOwnedWearables((prev) =>
+                prev.includes(targetItem.id) ? prev : [...prev, targetItem.id]
+              );
+              const nextEq: EquippedGear = { ...equippedGear, [targetItem.slot]: targetItem.id };
+              setEquippedGear(nextEq);
+              engine?.setEquippedGear(nextEq, targetItem.id);
+              pushChat(`Membuka & memakai ${targetItem.name}!`, 'success');
+            }
+          }
+          break;
+        }
+        case 'set_supporter': {
+          supporterTierRef.current = eff.tier;
+          setSupporterTier(eff.tier);
+          engine?.setSupporterTier(eff.tier);
+          soundEngine.play(eff.tier === 'super_supporter' ? 'equip_mythic' : 'command');
+          if (eff.tier === 'super_supporter') {
+            engine?.showPlayerFloatingText('SUPER SUPPORTER [SS]!', '#FDE047');
+          } else if (eff.tier === 'supporter') {
+            engine?.showPlayerFloatingText('SUPPORTER [SUP]!', '#7DD3FC');
+          }
+          break;
+        }
         case 'nick':
           setCustomNick(eff.displayName);
           break;
@@ -1265,6 +2059,7 @@ export default function App() {
     [
       actorId,
       effectiveRole,
+      equippedGear,
       gems,
       handleConvertLock,
       handleDropItem,
@@ -1272,9 +2067,12 @@ export default function App() {
       handleManualSave,
       handleOpenUiModal,
       handleRevokeAllSessions,
+      handleToggleEquipWearable,
       handleTrashItem,
+      handleUnlockAllWearables,
       handleVisitWorld,
       hud.worldName,
+      ownedWearables,
       playerName,
       pushChat,
       recordAudit,
@@ -1294,19 +2092,32 @@ export default function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT';
 
-      // Title screen: Enter or Space starts immediately unless auth modal is open
+      // Title screen flow: Enter or Space on splash opens Growtopia Log On / Connect flow
       if (phase === 'title') {
-        if (!activeModal && !inInput && (e.code === 'Enter' || e.code === 'Space')) {
+        if (!activeModal && !inInput && titleStage === 'splash' && (e.code === 'Enter' || e.code === 'Space')) {
           e.preventDefault();
-          handleStartGame();
+          setTitleStage(vaultAccount || firebaseUser ? 'connecting' : 'login');
         } else if (activeModal && e.code === 'Escape') {
           e.preventDefault();
           setActiveModal(null);
+        } else if (!activeModal && e.code === 'Escape' && titleStage !== 'splash') {
+          e.preventDefault();
+          setTitleStage('splash');
         }
         return;
       }
 
       if (e.code === 'Escape') {
+        if (editingCollector) {
+          e.preventDefault();
+          setEditingCollector(null);
+          return;
+        }
+        if (editingDisplayBox) {
+          e.preventDefault();
+          setEditingDisplayBox(null);
+          return;
+        }
         if (editingLock) {
           e.preventDefault();
           setEditingLock(null);
@@ -1397,6 +2208,26 @@ export default function App() {
       } else if (e.code === 'KeyE' && !activeModal) {
         setToolMode('wrench');
         setSelectedBlockId(null);
+      } else if (e.code === 'KeyT' && !activeModal && hud.activeRemote) {
+        setToolMode((cur) => (cur === 'magplant_remote' ? 'fist' : 'magplant_remote'));
+        setSelectedBlockId(null);
+      } else if (e.code === 'KeyR' && !activeModal) {
+        if (engineRef.current?.getActiveFishing()?.state === 'bite') {
+          engineRef.current.strikeFishing();
+        } else {
+          const curHand = getWearable(equippedGearRef.current.hand);
+          if (curHand?.subtype === 'rod') {
+            toggleEquipWearableRef.current(curHand.id);
+          } else {
+            const bestRod =
+              ownedWearablesRef.current.includes('rod_mythic')
+                ? 'rod_mythic'
+                : ownedWearablesRef.current.includes('rod_gold')
+                ? 'rod_gold'
+                : 'rod_wood';
+            toggleEquipWearableRef.current(bestRod);
+          }
+        }
       } else if (!activeModal && e.code.startsWith('Digit')) {
         const num = Number(e.code.replace('Digit', ''));
         if (num >= 1 && num <= 8) {
@@ -1411,7 +2242,22 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, activeModal, editingSign, editingLock, editingDoor, inventoryDrawerOpen, chatOpen, handleStartGame]);
+  }, [
+    phase,
+    titleStage,
+    vaultAccount,
+    firebaseUser,
+    activeModal,
+    editingSign,
+    editingLock,
+    editingDoor,
+    editingDisplayBox,
+    editingCollector,
+    hud.activeRemote,
+    inventoryDrawerOpen,
+    chatOpen,
+    handleStartGame,
+  ]);
 
   // Inventory & Vault handlers
   const handleDepositVault = (blockId: number, amount: number) => {
@@ -1503,14 +2349,67 @@ export default function App() {
         />
       </div>
 
-      {/* Title Screen Overlay over live panning START world */}
-      {phase === 'title' && (
+      {/* Title -> Classic Growtopia Log On -> Connecting -> Full-Screen World Select */}
+      {phase === 'title' && titleStage !== 'world_select' && (
         <TitleOverlay
-          onStart={handleStartGame}
-          onOpenAuth={() => setActiveModal('security')}
-          signedInName={vaultAccount?.displayName ?? cloudDisplayName}
+          stage={titleStage}
+          onChangeStage={setTitleStage}
+          onConnectReady={() => setTitleStage('world_select')}
+          onOpenFullSecurity={(tab = 'auth') => {
+            setSecurityModalPreset({ tab, authMode: 'login' });
+            setActiveModal('security');
+          }}
+          onOpenAppHub={(tab = 'servers') => {
+            setNativeAppInitialTab(tab);
+            setActiveModal('native_app');
+          }}
+          playerName={playerName}
+          onSetGuestName={(name) => setCustomNick(name)}
           signedInRole={effectiveRole}
-          ownerClaimed={authStatus?.ownerClaimed ?? false}
+          authStatus={authStatus}
+          vaultAccount={vaultAccount}
+          firebaseEmail={firebaseUser?.email ?? null}
+          firebaseDisplayName={firebaseUser?.displayName ?? null}
+          onVaultSessionChange={(token, account) => {
+            setVaultToken(token);
+            setVaultAccount(account);
+            if (account?.role === 'owner') {
+              setAvatarColor('#D97706');
+            }
+          }}
+          onRefreshAuthStatus={refreshAuthStatus}
+          onGoogleSignIn={handleGoogleSignIn}
+          onNotify={(msg, kind) => pushChat(msg, kind)}
+        />
+      )}
+
+      {phase === 'title' && titleStage === 'world_select' && (
+        <WorldBrowserModal
+          mode="fullscreen"
+          hud={hud}
+          gems={gems}
+          playerName={playerName}
+          role={effectiveRole}
+          supporterTier={supporterTier}
+          recentWorlds={recentWorlds}
+          isCloudSynced={Boolean(firebaseUser)}
+          cloudWorlds={cloudWorlds}
+          loadingCloud={loadingCloudWorlds}
+          onRenderMinimap={handleRenderMinimap}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
+          onClose={() => handleStartGame()}
+          onBackToTitle={() => setTitleStage('splash')}
+          onOpenAuth={() => {
+            setSecurityModalPreset({ tab: 'auth', authMode: 'login' });
+            setActiveModal('security');
+          }}
+          onVisitWorld={(name) => {
+            void handleVisitWorld(name);
+            handleStartGame();
+          }}
+          onSaveCurrentWorld={() => void handleManualSave()}
+          onRefreshCloudWorlds={() => void handleRefreshCloudWorlds()}
         />
       )}
 
@@ -1553,34 +2452,99 @@ export default function App() {
           onRenderMinimap={handleRenderMinimap}
           onTouchChange={handleTouchChange}
           broadcastBanner={broadcastBanner}
+          fishCatchBanner={fishCatchBanner}
+          onDismissFishCatch={() => setFishCatchBanner(null)}
+          onStrikeFishing={() => engineRef.current?.strikeFishing()}
+          onCancelFishing={() => engineRef.current?.cancelFishing()}
+          ownedWearables={ownedWearables}
+          equippedGear={equippedGear}
+          onToggleEquipWearable={handleToggleEquipWearable}
+          touchMode={touchMode}
+          onChangeTouchMode={setTouchMode}
+          supporterTier={supporterTier}
         />
       )}
 
-      {/* Focused Pause Modal */}
+      {/* Iconic Growtopia Action Menu (Respawn, Settings, Create GrowID, Exit World, Close) */}
       {phase === 'paused' && (
         <PauseModal
           hud={hud}
           gems={gems}
+          displayName={playerName}
+          role={effectiveRole}
+          isGuest={!firebaseUser && !vaultAccount}
           isCloudSynced={Boolean(firebaseUser)}
-          onResume={() => setPhase('playing')}
-          onSaveCloud={() => void handleManualSave()}
+          muted={muted}
+          showMinimap={showMinimap}
+          touchMode={touchMode}
+          vfxQuality={vfxQuality}
+          cameraZoom={cameraZoom}
+          onToggleMute={() => setMuted(soundEngine.toggleMute())}
+          onToggleMinimap={() => setShowMinimap((v) => !v)}
+          onChangeTouchMode={setTouchMode}
+          onChangeVfxQuality={setVfxQuality}
+          onChangeCameraZoom={setCameraZoom}
           onRespawn={() => {
-            engineRef.current?.respawnPlayer();
+            engineRef.current?.respawnPlayer(true);
             setPhase('playing');
           }}
+          onCreateGrowId={() => {
+            setSecurityModalPreset({
+              tab: 'auth',
+              authMode: !firebaseUser && !vaultAccount ? 'register' : 'login',
+            });
+            setPhase('playing');
+            setActiveModal('security');
+          }}
+          onOpenGear={() => {
+            setPhase('playing');
+            setInventoryInitialTab('avatar');
+            setActiveModal('inventory');
+          }}
+          onOpenTermuxGuide={() => {
+            setSecurityModalPreset({ tab: 'termux', authMode: 'login' });
+            setPhase('playing');
+            setActiveModal('security');
+          }}
+          onOpenNativeApp={() => {
+            setNativeAppInitialTab('servers');
+            setPhase('playing');
+            setActiveModal('native_app');
+          }}
+          onExitWorld={() => {
+            setActiveModal(null);
+            setInventoryDrawerOpen(false);
+            setEditingSign(null);
+            setEditingLock(null);
+            setEditingDoor(null);
+            setEditingDisplayBox(null);
+            setEditingCollector(null);
+            if (toolMode === 'magplant_remote') setToolMode('fist');
+            setFishCatchBanner(null);
+            setChatOpen(false);
+            setTitleStage('world_select');
+            setPhase('title');
+          }}
+          onSaveCloud={() => void handleManualSave()}
           onReturnTitle={() => {
             setActiveModal(null);
             setInventoryDrawerOpen(false);
             setEditingSign(null);
             setEditingLock(null);
             setEditingDoor(null);
+            setEditingDisplayBox(null);
+            setEditingCollector(null);
+            if (toolMode === 'magplant_remote') setToolMode('fist');
+            setFishCatchBanner(null);
             setChatOpen(false);
+            setTitleStage('splash');
             setPhase('title');
           }}
+          onClose={() => setPhase('playing')}
         />
       )}
 
-      {/* Inventory, Vault Storage, Splice, Gem Store & Avatar Modal */}
+      {/* Inventory, Vault Storage, Splice, Gem Store & Gear/Avatar Wardrobe Modal */}
       {activeModal === 'inventory' && (
         <InventoryModal
           backpack={backpack}
@@ -1588,8 +2552,20 @@ export default function App() {
           gems={gems}
           selectedBlockId={selectedBlockId}
           initialTab={inventoryInitialTab}
+          playerName={playerName}
           avatarColor={avatarColor}
           avatarAccessory={avatarAccessory}
+          role={effectiveRole}
+          supporterTier={supporterTier}
+          ownedWearables={ownedWearables}
+          equippedGear={equippedGear}
+          onToggleEquipWearable={handleToggleEquipWearable}
+          onBuyWearable={handleBuyWearable}
+          onBuyGearSeed={handleBuyGearSeed}
+          onBuySupporter={handleBuySupporter}
+          onDropItem={handleDropItem}
+          onTrashItem={handleTrashItem}
+          onUnlockAllWearables={handleUnlockAllWearables}
           onClose={() => setActiveModal(null)}
           onEquipBlock={(id) => {
             handlePinToHotbar(id);
@@ -1619,10 +2595,16 @@ export default function App() {
         />
       )}
 
-      {/* World Browser, Live Minimap, RLE Backup & Firebase Sync */}
+      {/* In-World Quick World Select Overlay (G / World plaque) */}
       {activeModal === 'worlds' && (
         <WorldBrowserModal
+          mode="overlay"
           hud={hud}
+          gems={gems}
+          playerName={playerName}
+          role={effectiveRole}
+          supporterTier={supporterTier}
+          recentWorlds={recentWorlds}
           isCloudSynced={Boolean(firebaseUser)}
           cloudWorlds={cloudWorlds}
           loadingCloud={loadingCloudWorlds}
@@ -1630,6 +2612,10 @@ export default function App() {
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}
           onClose={() => setActiveModal(null)}
+          onOpenAuth={() => {
+            setSecurityModalPreset({ tab: 'auth', authMode: 'login' });
+            setActiveModal('security');
+          }}
           onVisitWorld={(name) => void handleVisitWorld(name)}
           onSaveCurrentWorld={() => void handleManualSave()}
           onRefreshCloudWorlds={() => void handleRefreshCloudWorlds()}
@@ -1710,9 +2696,238 @@ export default function App() {
         />
       )}
 
+      {/* Interactive Display Box (#19) & Mannequin (#96, #145) Showcase Modal */}
+      {editingDisplayBox && (
+        <DisplayBoxModal
+          box={editingDisplayBox.box}
+          backpack={backpack}
+          isOwnerOrAdmin={editingDisplayBox.canEdit}
+          onSetItem={(blockId, count) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const { tx, ty } = editingDisplayBox.box;
+            const have = getItemCount(backpackRef.current, blockId);
+            if (have < count) {
+              soundEngine.play('error');
+              pushChat('Item di tas tidak cukup untuk dipajang.', 'error');
+              return;
+            }
+            const prev = eng.takeDisplayBoxItem(tx, ty);
+            let nextSlots = removeFromBackpack(backpackRef.current, blockId, count).slots;
+            if (prev) {
+              nextSlots = addToBackpack(nextSlots, prev.blockId, prev.count).slots;
+            }
+            backpackRef.current = nextSlots;
+            setBackpack(nextSlots);
+            if (selectedBlockId === blockId && getItemCount(nextSlots, blockId) === 0) {
+              setToolMode('fist');
+              setSelectedBlockId(null);
+            }
+            eng.setDisplayBoxItem(tx, ty, blockId, count);
+            const updatedBox = eng.getDisplayBoxAt(tx, ty);
+            setEditingDisplayBox({ box: updatedBox, canEdit: editingDisplayBox.canEdit });
+            soundEngine.play('place');
+            const def = getBlock(blockId);
+            pushChat(
+              `Display Box (${tx},${ty}) memajang ${def?.name ?? `#${blockId}`} ×${count}!`,
+              'success'
+            );
+            schedulePlayerCloudSave();
+          }}
+          onTakeItem={() => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const { tx, ty } = editingDisplayBox.box;
+            const taken = eng.takeDisplayBoxItem(tx, ty);
+            if (!taken) return;
+            const nextSlots = addToBackpack(backpackRef.current, taken.blockId, taken.count).slots;
+            backpackRef.current = nextSlots;
+            setBackpack(nextSlots);
+            const updatedBox = eng.getDisplayBoxAt(tx, ty);
+            setEditingDisplayBox({ box: updatedBox, canEdit: editingDisplayBox.canEdit });
+            soundEngine.play('gem');
+            const def = getBlock(taken.blockId);
+            pushChat(
+              `Mengambil ${def?.name ?? `#${taken.blockId}`} ×${taken.count} dari Display Box (${tx},${ty}).`,
+              'success'
+            );
+            schedulePlayerCloudSave();
+          }}
+          onClose={() => setEditingDisplayBox(null)}
+        />
+      )}
+
+      {/* Magplant 5000 & GAUT (Gaia's Beacon / Unstable Tesseract) Wrench [E] Console */}
+      {editingCollector && (
+        <CollectorModal
+          key={editingCollector.machine.tileKey}
+          machine={editingCollector.machine}
+          allMachines={editingCollector.allMachines}
+          backpack={backpack}
+          activeRemoteTileKey={hud.activeRemote?.tileKey ?? null}
+          canEdit={editingCollector.canEdit}
+          onSelectMachine={(tx, ty) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const nextMachine = eng.getCollectorAt(tx, ty);
+            const w = eng.getWorld();
+            const editable = canEditWorld(effectiveRoleRef.current, actorIdRef.current, {
+              isLocked: w.isLocked,
+              ownerId: w.ownerId,
+            });
+            const canManage =
+              editable ||
+              hasMinRole(effectiveRoleRef.current, 'admin') ||
+              nextMachine.ownerId === actorIdRef.current;
+            soundEngine.play('command');
+            setEditingCollector({
+              machine: nextMachine,
+              allMachines: eng.listWorldCollectors(),
+              canEdit: canManage,
+            });
+          }}
+          onDeposit={(blockId, amount) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const have = getItemCount(backpackRef.current, blockId);
+            const tryAmt = Math.min(have, Math.max(1, Math.floor(amount)));
+            if (tryAmt <= 0) {
+              soundEngine.play('error');
+              pushChat('Item di tas tidak cukup untuk dimasukkan ke mesin.', 'warning');
+              return;
+            }
+            const { tx, ty } = editingCollector.machine;
+            const res = eng.depositCollectorItem(tx, ty, blockId, tryAmt);
+            if (!res.ok || res.deposited <= 0) {
+              soundEngine.play('error');
+              pushChat(res.reason ?? 'Gagal memasukkan item ke mesin.', 'warning');
+              return;
+            }
+            const nextSlots = removeFromBackpack(backpackRef.current, blockId, res.deposited).slots;
+            backpackRef.current = nextSlots;
+            setBackpack(nextSlots);
+            if (selectedBlockId === blockId && getItemCount(nextSlots, blockId) === 0) {
+              setToolMode('fist');
+              setSelectedBlockId(null);
+            }
+            setEditingCollector({
+              machine: res.machine,
+              allMachines: eng.listWorldCollectors(),
+              canEdit: editingCollector.canEdit,
+            });
+            const def = getBlock(blockId);
+            soundEngine.play('place');
+            pushChat(
+              `Memasukkan ${def?.name ?? `#${blockId}`} x${res.deposited.toLocaleString('id-ID')} ke ${getCollectorLabel(res.machine.kind)} (${tx},${ty}).`,
+              'success'
+            );
+            schedulePlayerCloudSave();
+          }}
+          onWithdraw={(requestedAmount) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const machine = eng.getCollectorAt(
+              editingCollector.machine.tx,
+              editingCollector.machine.ty
+            );
+            if (!machine.itemBlockId || machine.itemCount <= 0) return;
+            const def = getBlock(machine.itemBlockId);
+            const itemMaxStack = Math.min(MAX_STACK_BACKPACK, def?.maxStack ?? MAX_STACK_BACKPACK);
+            const existingSlot = backpackRef.current.find(
+              (s) => s.blockId === machine.itemBlockId
+            );
+            const bagFreeSpace = existingSlot
+              ? Math.max(0, itemMaxStack - existingSlot.count)
+              : backpackRef.current.length < MAX_BACKPACK_SLOTS
+              ? itemMaxStack
+              : 0;
+            if (bagFreeSpace <= 0) {
+              soundEngine.play('error');
+              pushChat(
+                `Slot tas untuk ${def?.name ?? `#${machine.itemBlockId}`} sudah penuh (maks ${itemMaxStack}/slot)! Simpan ke Vault terlebih dulu.`,
+                'warning'
+              );
+              return;
+            }
+            const takeCap = Math.min(requestedAmount, machine.itemCount, bagFreeSpace);
+            const res = eng.withdrawCollectorItem(machine.tx, machine.ty, takeCap);
+            if (res.taken <= 0 || !res.blockId) return;
+            const nextSlots = addToBackpack(backpackRef.current, res.blockId, res.taken).slots;
+            backpackRef.current = nextSlots;
+            setBackpack(nextSlots);
+            setEditingCollector({
+              machine: res.machine,
+              allMachines: eng.listWorldCollectors(),
+              canEdit: editingCollector.canEdit,
+            });
+            soundEngine.play('gem');
+            pushChat(
+              `Mengambil ${def?.name ?? `#${res.blockId}`} x${res.taken.toLocaleString('id-ID')} dari ${getCollectorLabel(res.machine.kind)} (${machine.tx},${machine.ty}).`,
+              'success'
+            );
+            schedulePlayerCloudSave();
+          }}
+          onClearFilter={() => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const { tx, ty } = editingCollector.machine;
+            const res = eng.clearCollectorItemFilter(tx, ty);
+            if (!res.ok) {
+              soundEngine.play('error');
+              pushChat(res.reason ?? 'Tidak bisa reset filter saat mesin masih berisi.', 'warning');
+              return;
+            }
+            soundEngine.play('command');
+            setEditingCollector({
+              machine: res.machine,
+              allMachines: eng.listWorldCollectors(),
+              canEdit: editingCollector.canEdit,
+            });
+            pushChat(`Filter ${getCollectorLabel(res.machine.kind)} (${tx},${ty}) direset.`, 'success');
+          }}
+          onUpdateSettings={(patch) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            const updated = eng.updateCollectorSettings(
+              editingCollector.machine.tx,
+              editingCollector.machine.ty,
+              patch
+            );
+            soundEngine.play('command');
+            setEditingCollector({
+              machine: updated,
+              allMachines: eng.listWorldCollectors(),
+              canEdit: editingCollector.canEdit,
+            });
+          }}
+          onToggleEquipRemote={(tileKey) => {
+            const eng = engineRef.current;
+            if (!eng) return;
+            eng.setActiveMagplantRemote(tileKey);
+            if (tileKey) {
+              setToolMode('magplant_remote');
+              setSelectedBlockId(null);
+              soundEngine.play('lock');
+              pushChat(
+                `Magplant Remote aktif! Klik tile untuk menaruh stok atau tekan [T] untuk toggle.`,
+                'success'
+              );
+            } else {
+              if (toolMode === 'magplant_remote') setToolMode('fist');
+              soundEngine.play('command');
+              pushChat('Koneksi Magplant Remote dilepas.', 'system');
+            }
+          }}
+          onClose={() => setEditingCollector(null)}
+        />
+      )}
+
       {/* Dual Auth (Encrypted scrypt Vault + Firebase Google), Brute Force, Rate Limit, Roles & Termux */}
       {activeModal === 'security' && (
         <AuthSecurityModal
+          key={`${securityModalPreset.tab}-${securityModalPreset.authMode}`}
+          initialTab={securityModalPreset.tab}
+          initialAuthMode={securityModalPreset.authMode}
           activeRole={effectiveRole}
           authStatus={authStatus}
           vaultToken={vaultToken}
@@ -1733,6 +2948,45 @@ export default function App() {
           onNotify={(msg, kind) => pushChat(msg, kind)}
         />
       )}
+
+      {/* Private Server Hub, App Download & Bot Controls */}
+      {activeModal === 'native_app' && (
+        <NativeAppModal
+          key={nativeAppInitialTab}
+          initialTab={nativeAppInitialTab}
+          activeServer={activeServer}
+          connectionStatus={wsStatus}
+          latencyMs={wsLatencyMs}
+          onlinePeersCount={remotePeersCount}
+          playerName={playerName}
+          onJoinServer={handleJoinServer}
+          onSpawnBot={handleSpawnBot}
+          onClearCustomBots={handleClearCustomBots}
+          onNotify={(msg, kind) => pushChat(msg, kind)}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Interactive World NPC Dialogue & Daily Reward Modal */}
+      {activeNpc && (
+        <NpcModal
+          npc={activeNpc}
+          rewardClaimed={claimedNpcIds.includes(activeNpc.id)}
+          onClaimReward={handleClaimNpcReward}
+          onOpenPrivateServer={() => {
+            setActiveNpc(null);
+            setNativeAppInitialTab('servers');
+            setActiveModal('native_app');
+          }}
+          onOpenCatalog={() => {
+            setActiveNpc(null);
+            setActiveModal('assets');
+          }}
+          onClose={() => setActiveNpc(null)}
+        />
+      )}
+
+      <OfflineIndicator />
     </main>
   );
 }

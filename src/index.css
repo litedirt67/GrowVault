@@ -2,15 +2,20 @@
 
 @layer base {
   :root {
-    --gv-ink: #08141c;
-    --gv-panel: rgba(19, 43, 56, 0.94);
-    --gv-panel-deep: rgba(13, 31, 41, 0.96);
-    --gv-panel-raise: #1e4154;
-    --gv-border-hi: rgba(255, 255, 255, 0.16);
-    --gv-parchment: #f3ead8;
-    --gv-muted: #9eb7c5;
-    --gv-gold: #f5b82e;
-    --gv-emerald: #10b981;
+    /* Authentic Growtopia sky-teal translucent dialog palette */
+    --gv-ink: #071b27;
+    --gv-rim: #87ecff;
+    --gv-rim-soft: rgba(135, 236, 255, 0.55);
+    --gv-panel: rgba(34, 114, 148, 0.94);
+    --gv-panel-top: rgba(54, 151, 188, 0.94);
+    --gv-panel-bot: rgba(24, 86, 116, 0.97);
+    --gv-panel-deep: rgba(12, 49, 70, 0.88);
+    --gv-panel-raise: #24789c;
+    --gv-border-hi: rgba(224, 251, 255, 0.42);
+    --gv-parchment: #f7fbff;
+    --gv-muted: #bce6f5;
+    --gv-gold: #ffd23f;
+    --gv-emerald: #2ed47a;
     --gv-coral: #ef4444;
   }
 
@@ -22,8 +27,10 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
+    touch-action: none;
+    overscroll-behavior: none;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    background-color: #0e222e;
+    background-color: #164e6a;
     color: var(--gv-parchment);
   }
 }
@@ -42,227 +49,384 @@
   image-rendering: crisp-edges;
 }
 
-/* World-matched carved-timber & oceanic-slate beveled HUD surface (zero backdrop-blur) */
-.gv-surface {
-  background-color: var(--gv-panel);
-  border: 2px solid var(--gv-ink);
-  box-shadow:
-    inset 0 1px 0 var(--gv-border-hi),
-    0 4px 0 rgba(8, 20, 28, 0.72);
-}
-
-.gv-surface-deep {
-  background-color: var(--gv-panel-deep);
-  border: 2px solid var(--gv-ink);
-  box-shadow:
-    inset 0 2px 0 rgba(0, 0, 0, 0.35),
-    0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.gv-btn-gold {
-  background-color: #f5b82e;
-  color: #1f1403;
-  border: 2px solid #08141c;
-  box-shadow:
-    inset 0 2px 0 #ffe699,
-    inset 0 -2px 0 #c6850e,
-    0 4px 0 #08141c;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
-}
-.gv-btn-gold:hover {
-  background-color: #fcc646;
-}
-.gv-btn-gold:active {
-  transform: translateY(2px);
-  box-shadow:
-    inset 0 2px 0 #ffe699,
-    0 2px 0 #08141c;
-}
-
-.gv-btn-emerald {
-  background-color: #10b981;
-  color: #042117;
-  border: 2px solid #08141c;
-  box-shadow:
-    inset 0 2px 0 #6ee7b7,
-    inset 0 -2px 0 #059669,
-    0 3px 0 #08141c;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
-}
-.gv-btn-emerald:hover {
-  background-color: #20cb92;
-}
-.gv-btn-emerald:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 #08141c;
-}
-
-.gv-btn-slate {
-  background-color: #1d3d4f;
-  color: #f3ead8;
-  border: 2px solid #08141c;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
-    0 3px 0 #08141c;
-  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
-}
-.gv-btn-slate:hover {
-  background-color: #264e65;
-}
-.gv-btn-slate:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 #08141c;
-}
-
-.gv-text-stroke {
-  text-shadow:
-    -1px -1px 0 #08141c,
-     1px -1px 0 #08141c,
-    -1px  1px 0 #08141c,
-     1px  1px 0 #08141c,
-     0    2px 0 #08141c;
-}
-
-/* Custom sleek scrollbar inside modals */
-.gv-scroll::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-.gv-scroll::-webkit-scrollbar-track {
-  background: rgba(8, 20, 28, 0.5);
-  border-radius: 4px;
-}
-.gv-scroll::-webkit-scrollbar-thumb {
-  background: #325d74;
-  border-radius: 4px;
-}
-.gv-scroll::-webkit-scrollbar-thumb:hover {
-  background: #427894;
-}
-
-/* V2.01 Iconic Growtopia translucent sky-blue bordered dialogs & pull-up inventory (zero backdrop-blur) */
+/* =====================================================================
+   AUTHENTIC GROWTOPIA DIALOGS, HEADERS & SUB-PANELS
+   Every modal (.gv-surface & .gt-dialog) uses the classic luminous
+   translucent teal-blue frame with crisp bright cyan inner rim.
+   ===================================================================== */
+.gv-surface,
 .gt-dialog {
-  background: linear-gradient(180deg, rgba(40, 118, 152, 0.96) 0%, rgba(22, 74, 100, 0.97) 100%);
-  border: 2.5px solid #071924;
+  background: linear-gradient(
+    180deg,
+    var(--gv-panel-top) 0%,
+    var(--gv-panel) 28%,
+    var(--gv-panel-bot) 100%
+  );
+  border: 2.5px solid var(--gv-ink);
   box-shadow:
-    inset 0 0 0 2px #7ce2f7,
-    inset 0 3px 0 rgba(224, 249, 255, 0.35),
-    0 8px 0 rgba(7, 25, 36, 0.72);
+    inset 0 0 0 2px var(--gv-rim),
+    inset 0 4px 0 rgba(224, 251, 255, 0.34),
+    inset 0 -3px 0 rgba(6, 26, 38, 0.35),
+    0 8px 0 rgba(6, 20, 30, 0.68),
+    0 18px 34px rgba(4, 15, 24, 0.55);
 }
 
-.gt-subpanel {
-  background-color: rgba(12, 42, 60, 0.88);
-  border: 2px solid #071924;
+.gt-header {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 86, 118, 0.92) 0%,
+    rgba(13, 55, 78, 0.95) 100%
+  );
+  border-bottom: 2px solid var(--gv-ink);
   box-shadow:
-    inset 0 0 0 1px rgba(124, 226, 247, 0.45),
+    inset 0 2px 0 rgba(186, 244, 255, 0.25),
+    0 1px 0 rgba(135, 236, 255, 0.35);
+}
+
+.gv-surface-deep,
+.gt-subpanel {
+  background: linear-gradient(
+    180deg,
+    rgba(15, 58, 82, 0.9) 0%,
+    rgba(10, 40, 58, 0.94) 100%
+  );
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 0 0 1px var(--gv-rim-soft),
     inset 0 2px 0 rgba(0, 0, 0, 0.28);
 }
 
 .gt-drawer {
-  background: linear-gradient(180deg, rgba(35, 106, 138, 0.95) 0%, rgba(19, 64, 88, 0.97) 100%);
-  border: 2px solid #071924;
+  background: linear-gradient(
+    180deg,
+    rgba(48, 138, 174, 0.94) 0%,
+    rgba(23, 82, 110, 0.97) 100%
+  );
+  border: 2px solid var(--gv-ink);
   box-shadow:
-    inset 0 0 0 1.5px #7ce2f7,
-    0 -4px 0 rgba(7, 25, 36, 0.48);
+    inset 0 0 0 1.5px var(--gv-rim),
+    inset 0 3px 0 rgba(224, 251, 255, 0.28),
+    0 -4px 0 rgba(6, 20, 30, 0.45);
 }
 
 .gt-handle {
-  background: linear-gradient(180deg, #3595be 0%, #206b8d 100%);
-  border: 2px solid #071924;
+  background: linear-gradient(180deg, #4bc3ea 0%, #247fa6 52%, #1d6b8e 100%);
+  border: 2px solid var(--gv-ink);
   border-bottom: none;
-  box-shadow: inset 0 1.5px 0 #9beeff;
+  box-shadow:
+    inset 0 2px 0 #c4f5ff,
+    inset 1.5px 0 0 #87ecff,
+    inset -1.5px 0 0 #87ecff;
   color: #fff9e6;
 }
+.gt-handle:hover {
+  filter: brightness(1.07);
+}
 
+/* Inverted Growtopia pull-down tab for the top-center Chat log */
+.gt-handle-bottom {
+  background: linear-gradient(180deg, #1d6b8e 0%, #247fa6 48%, #4bc3ea 100%);
+  border: 2px solid var(--gv-ink);
+  border-top: none;
+  box-shadow:
+    inset 0 -2px 0 #c4f5ff,
+    inset 1.5px 0 0 #87ecff,
+    inset -1.5px 0 0 #87ecff,
+    0 3px 0 rgba(6, 20, 30, 0.45);
+  color: #fff9e6;
+}
+.gt-handle-bottom:hover {
+  filter: brightness(1.07);
+}
+
+/* Classic Growtopia top-right Gem Counter plaque */
+.gt-gem-box {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 88, 118, 0.95) 0%,
+    rgba(13, 52, 74, 0.97) 100%
+  );
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 0 0 1.5px var(--gv-rim),
+    inset 0 2px 0 rgba(224, 251, 255, 0.25),
+    0 3px 0 rgba(6, 20, 30, 0.55);
+}
+
+/* =====================================================================
+   CLASSIC GROWTOPIA SQUARE INVENTORY & GEAR SLOTS
+   ===================================================================== */
 .gt-slot {
-  background: linear-gradient(180deg, rgba(19, 66, 90, 0.94) 0%, rgba(12, 43, 61, 0.96) 100%);
-  border: 2px solid #081c28;
-  box-shadow: inset 0 0 0 1px rgba(124, 226, 247, 0.42);
+  background: linear-gradient(
+    180deg,
+    rgba(30, 102, 134, 0.94) 0%,
+    rgba(16, 62, 86, 0.97) 100%
+  );
+  border: 2px solid #061822;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(135, 236, 255, 0.56),
+    inset 0 2px 0 rgba(224, 251, 255, 0.18);
+  transition: filter 100ms ease, transform 100ms ease;
 }
 .gt-slot:hover {
-  background: linear-gradient(180deg, rgba(32, 95, 126, 0.96) 0%, rgba(19, 62, 85, 0.98) 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(46, 134, 170, 0.96) 0%,
+    rgba(24, 84, 114, 0.98) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1.5px #a8f1ff,
+    inset 0 2px 0 rgba(255, 255, 255, 0.28);
 }
 
 .gt-slot-active {
-  background: linear-gradient(180deg, rgba(64, 146, 178, 0.98) 0%, rgba(34, 96, 126, 0.98) 100%);
-  border: 2px solid #f5b82e;
+  background: linear-gradient(
+    180deg,
+    rgba(78, 176, 212, 0.98) 0%,
+    rgba(35, 114, 148, 0.98) 100%
+  );
+  border: 2px solid #ffd23f;
   box-shadow:
-    inset 0 0 0 1.5px #fef08a,
-    0 0 0 1.5px #071924;
+    inset 0 0 0 1.5px #fff7c2,
+    0 0 0 1.5px #061822,
+    0 0 10px rgba(255, 210, 63, 0.35);
 }
 
-.gt-btn-orange {
-  background: linear-gradient(180deg, #ffbd3b 0%, #e4830b 100%);
-  color: #261200;
-  border: 2px solid #071924;
+/* Iconic Growtopia WORN / EQUIPPED clothing & gear slot tint */
+.gt-slot-worn {
+  background: linear-gradient(
+    180deg,
+    rgba(44, 152, 124, 0.95) 0%,
+    rgba(19, 92, 82, 0.98) 100%
+  );
+  border: 2px solid #ffe14d;
   box-shadow:
-    inset 0 2px 0 #ffe8a3,
-    inset 0 -2px 0 #a95a00,
-    0 3px 0 #071924;
-  transition: transform 110ms ease, filter 110ms ease;
+    inset 0 0 0 1.5px rgba(254, 249, 195, 0.85),
+    0 0 0 1.5px #061822,
+    0 0 10px rgba(253, 224, 71, 0.36);
 }
-.gt-btn-orange:hover {
-  filter: brightness(1.06);
+.gt-slot-worn:hover {
+  filter: brightness(1.07);
 }
-.gt-btn-orange:active {
+
+/* =====================================================================
+   GLOSSY BEVELED GROWTOPIA BUTTONS (classic 2-tone specular shine)
+   ===================================================================== */
+.gt-btn-orange,
+.gv-btn-gold {
+  background: linear-gradient(
+    180deg,
+    #ffd764 0%,
+    #ffba2d 48%,
+    #f0940a 52%,
+    #d67300 100%
+  );
+  color: #241000;
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 2px 0 #fff2bd,
+    inset 0 -2px 0 #9c4d00,
+    0 3px 0 var(--gv-ink);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), filter 110ms ease;
+}
+.gt-btn-orange:hover:not(:disabled),
+.gv-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+.gt-btn-orange:active:not(:disabled),
+.gv-btn-gold:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 #071924;
+  box-shadow:
+    inset 0 1px 0 #fff2bd,
+    0 1px 0 var(--gv-ink);
 }
 
 .gt-btn-cyan {
-  background: linear-gradient(180deg, #3ec0e8 0%, #1c7ea6 100%);
+  background: linear-gradient(
+    180deg,
+    #6cdcf8 0%,
+    #36b5e2 48%,
+    #1f92c2 52%,
+    #146c96 100%
+  );
   color: #ffffff;
-  border: 2px solid #071924;
+  border: 2px solid var(--gv-ink);
   box-shadow:
-    inset 0 2px 0 #b8f1ff,
-    inset 0 -2px 0 #104f6b,
-    0 3px 0 #071924;
-  transition: transform 110ms ease, filter 110ms ease;
+    inset 0 2px 0 #d4f8ff,
+    inset 0 -2px 0 #0c4460,
+    0 3px 0 var(--gv-ink);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), filter 110ms ease;
 }
-.gt-btn-cyan:hover {
+.gt-btn-cyan:hover:not(:disabled) {
   filter: brightness(1.07);
 }
-.gt-btn-cyan:active {
+.gt-btn-cyan:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 #071924;
+  box-shadow:
+    inset 0 1px 0 #d4f8ff,
+    0 1px 0 var(--gv-ink);
 }
 
-.gt-btn-green {
-  background: linear-gradient(180deg, #34d378 0%, #118a49 100%);
+.gt-btn-green,
+.gv-btn-emerald {
+  background: linear-gradient(
+    180deg,
+    #5ee88d 0%,
+    #2bc866 48%,
+    #19a64d 52%,
+    #0f7d38 100%
+  );
   color: #ffffff;
-  border: 2px solid #071924;
+  text-shadow:
+    -1px -1px 0 #062814,
+     1px -1px 0 #062814,
+    -1px  1px 0 #062814,
+     1px  1px 0 #062814,
+     0    1.5px 0 #062814;
+  border: 2px solid var(--gv-ink);
   box-shadow:
-    inset 0 2px 0 #a7f3c9,
-    inset 0 -2px 0 #0a582e,
-    0 3px 0 #071924;
-  transition: transform 110ms ease, filter 110ms ease;
+    inset 0 2px 0 #c7fad7,
+    inset 0 -2px 0 #094f22,
+    0 3px 0 var(--gv-ink);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), filter 110ms ease;
 }
-.gt-btn-green:hover {
+.gt-btn-green:hover:not(:disabled),
+.gv-btn-emerald:hover:not(:disabled) {
   filter: brightness(1.07);
 }
-.gt-btn-green:active {
+.gt-btn-green:active:not(:disabled),
+.gv-btn-emerald:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 #071924;
+  box-shadow:
+    inset 0 1px 0 #c7fad7,
+    0 1px 0 var(--gv-ink);
 }
 
+.gt-btn-red {
+  background: linear-gradient(
+    180deg,
+    #ff7c86 0%,
+    #ef4452 48%,
+    #d12838 52%,
+    #a11624 100%
+  );
+  color: #ffffff;
+  text-shadow:
+    -1px -1px 0 #33060b,
+     1px -1px 0 #33060b,
+    -1px  1px 0 #33060b,
+     1px  1px 0 #33060b,
+     0    1.5px 0 #33060b;
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 2px 0 #ffc7cc,
+    inset 0 -2px 0 #660c15,
+    0 3px 0 var(--gv-ink);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), filter 110ms ease;
+}
+.gt-btn-red:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+.gt-btn-red:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 #ffc7cc,
+    0 1px 0 var(--gv-ink);
+}
+
+.gv-btn-slate {
+  background: linear-gradient(
+    180deg,
+    #2e7b9e 0%,
+    #1f5f7d 48%,
+    #174d68 52%,
+    #113c52 100%
+  );
+  color: #f3fbff;
+  border: 2px solid var(--gv-ink);
+  box-shadow:
+    inset 0 1.5px 0 rgba(168, 240, 255, 0.45),
+    inset 0 -2px 0 rgba(5, 22, 32, 0.48),
+    0 3px 0 var(--gv-ink);
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), filter 110ms ease;
+}
+.gv-btn-slate:hover:not(:disabled) {
+  filter: brightness(1.09);
+}
+.gv-btn-slate:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--gv-ink);
+}
+
+/* Classic Growtopia stroked display text */
+.gv-text-stroke {
+  text-shadow:
+    -1px -1px 0 #071924,
+     1px -1px 0 #071924,
+    -1px  1px 0 #071924,
+     1px  1px 0 #071924,
+     0    2px 0 #071924;
+}
+
+.gt-title-stroke {
+  text-shadow:
+    -1.5px -1.5px 0 #061620,
+     1.5px -1.5px 0 #061620,
+    -1.5px  1.5px 0 #061620,
+     1.5px  1.5px 0 #061620,
+     0      3px   0 #061620;
+}
+
+/* Custom Growtopia cyan-tinted scrollbar inside modals */
+.gv-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.gv-scroll::-webkit-scrollbar-track {
+  background: rgba(7, 25, 37, 0.55);
+  border-radius: 4px;
+}
+.gv-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #54bfe3 0%, #247ca0 100%);
+  border: 1px solid #071924;
+  border-radius: 4px;
+}
+.gv-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #7cdbf7 0%, #319bc4 100%);
+}
+
+/* Growtopia crisp inset text input */
 .gt-input {
-  background-color: rgba(7, 25, 37, 0.92);
-  border: 2px solid #7ce2f7;
+  background-color: rgba(8, 30, 44, 0.92);
+  border: 2px solid #87ecff;
   color: #ffffff;
-  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 2px 0 rgba(0, 0, 0, 0.45),
+    0 1px 0 rgba(7, 25, 36, 0.6);
+}
+.gt-input::placeholder {
+  color: #7eb6cc;
 }
 .gt-input:focus {
   outline: none;
-  border-color: #fde047;
+  border-color: #ffe14d;
+  box-shadow:
+    inset 0 2px 0 rgba(0, 0, 0, 0.45),
+    0 0 0 1px #071924;
 }
 
+/* Iconic translucent Growtopia touch D-pad / Jump / Punch buttons */
 .gt-touch-btn {
-  background: linear-gradient(180deg, rgba(46, 134, 170, 0.86) 0%, rgba(20, 74, 100, 0.9) 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(72, 174, 212, 0.88) 0%,
+    rgba(30, 102, 136, 0.92) 52%,
+    rgba(19, 74, 102, 0.94) 100%
+  );
   border: 2px solid #071924;
   box-shadow:
-    inset 0 0 0 1.5px rgba(155, 238, 255, 0.72),
-    0 3px 0 rgba(7, 25, 36, 0.7);
+    inset 0 0 0 1.5px rgba(182, 244, 255, 0.8),
+    0 3px 0 rgba(7, 25, 36, 0.72);
   color: #ffffff;
   touch-action: none;
   user-select: none;
@@ -271,10 +435,132 @@
 .gt-touch-btn:active,
 .gt-touch-btn[data-active='true'] {
   transform: translateY(2px) scale(0.96);
-  background: linear-gradient(180deg, rgba(78, 176, 212, 0.96) 0%, rgba(34, 108, 140, 0.98) 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(108, 206, 240, 0.96) 0%,
+    rgba(42, 134, 172, 0.98) 100%
+  );
   box-shadow:
-    inset 0 0 0 2px #fde047,
-    0 1px 0 rgba(7, 25, 36, 0.8);
+    inset 0 0 0 2px #ffe14d,
+    0 1px 0 rgba(7, 25, 36, 0.85);
+}
+
+/* Classic Growtopia World Select colorful tile buttons */
+.gt-world-tile {
+  border: 2px solid #071924;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.28),
+    0 3px 0 #071924;
+  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), filter 110ms ease;
+}
+.gt-world-tile:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+.gt-world-tile:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #071924;
+}
+
+@keyframes gtDrawerSlideUp {
+  from {
+    transform: translateY(28px);
+    opacity: 0.72;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes gtCatchPop {
+  0% {
+    transform: translate(-50%, -18px) scale(0.76);
+    opacity: 0;
+  }
+  65% {
+    transform: translate(-50%, 3px) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes gtCatchPulse {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.16);
+  }
+}
+
+@keyframes gtRaysSpin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes gtAvatarFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.gt-drawer-enter {
+  animation: gtDrawerSlideUp 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gt-drawer-smooth {
+  transition: height 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.gt-catch-banner {
+  animation: gtCatchPop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gt-catch-mythic {
+  animation:
+    gtCatchPop 320ms cubic-bezier(0.16, 1, 0.3, 1) both,
+    gtCatchPulse 1.15s ease-in-out infinite;
+}
+
+.gt-catch-rays {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  height: 240%;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 0.14) 0deg 12deg,
+    transparent 12deg 24deg
+  );
+  animation: gtRaysSpin 9s linear infinite;
+}
+
+.gt-avatar-float {
+  animation: gtAvatarFloat 2.4s ease-in-out infinite;
+}
+
+.gt-death-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(69, 10, 10, 0.15) 35%,
+    rgba(127, 29, 29, 0.72) 100%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -283,7 +569,17 @@
   .gv-btn-slate,
   .gt-btn-orange,
   .gt-btn-cyan,
-  .gt-btn-green {
+  .gt-btn-green,
+  .gt-btn-red,
+  .gt-world-tile,
+  .gt-drawer-smooth {
     transition: none;
+  }
+  .gt-drawer-enter,
+  .gt-catch-banner,
+  .gt-catch-mythic,
+  .gt-catch-rays,
+  .gt-avatar-float {
+    animation: none;
   }
 }

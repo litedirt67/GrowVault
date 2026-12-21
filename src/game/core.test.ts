@@ -34,8 +34,49 @@ import {
 } from './inventory';
 import { canBreakBedrockOrExit, canEditWorld, canGiveItems, canModerate, hasMinRole } from './roles';
 import { EMOTE_CATALOG, findEmoteCommand, parseAndExecuteCommand } from './commands';
-import { COYOTE_DURATION, doesPlayerTouchDrop, JUMP_BUFFER_DURATION, stepPlayerPhysics, TILE_SIZE } from './physics';
-import { buyShopOffer, convertLockCurrency, evaluatePasswordStrength } from './shop';
+import {
+  absorbDropIntoCollector,
+  canCollectorAttractDrop,
+  clearCollectorFilter,
+  consumeOneFromCollectorRemote,
+  createDefaultCollector,
+  depositToCollector,
+  getCollectorKind,
+  getCollectorMaxCapacity,
+  isItemCompatibleWithCollector,
+  withdrawFromCollector,
+} from './collectors';
+import { isDisplayBoxBlock, makeDisplayBoxKey } from './displayBox';
+import { FISH_CATALOG, getFishCatchEffect, rollFishCatch } from './fishing';
+import {
+  COYOTE_DURATION,
+  doesPlayerTouchDrop,
+  findClearSpawnTile,
+  isPlayerTrappedInSolid,
+  JUMP_BUFFER_DURATION,
+  stepPlayerPhysics,
+  TILE_SIZE,
+} from './physics';
+import {
+  buyGearSeed,
+  buyShopOffer,
+  computeTrashGemRefund,
+  convertLockCurrency,
+  evaluatePasswordStrength,
+  getGearSeedPrice,
+  getSupporterUpgradeCost,
+  SUPPORTER_TIERS,
+} from './shop';
+import {
+  buyWearable,
+  computeGearBonuses,
+  getActiveRodVisual,
+  getEquipDramaticEffect,
+  getStarterOwnedWearables,
+  sanitizeStoredWearables,
+  WEARABLE_CATALOG,
+  WEARABLE_SLOT_META,
+} from './wearables';
 import {
   advanceComboStreak,
   computeHarvestYield,
@@ -46,14 +87,27 @@ import {
 import { MAX_BACKUP_FILE_BYTES, parseWorldBackup, serializeWorldBackup } from './backup';
 import { getItemRarityStyle } from './rarity';
 import {
+  ALL_BLOCK_SEEDS,
   ALL_BLOCKS,
+  ALL_GEAR_SEEDS,
   ALL_ITEMS,
   ALL_SEEDS,
   BLOCK_BY_ID,
   BLOCK_FOLDERS,
+  GEAR_SEED_ID_OFFSET,
   LOCK_BLOCKS,
+  SPLICE_RECIPES,
   canBlockHaveSeed,
+  computeCanonicalSeedId,
   findSeedSpliceOutput,
+  getBlock,
+  getSeedIdForWearable,
+  getWearableIdForSeed,
+  isGaiaBeaconBlock,
+  isGearSeedId,
+  isMagplantBlock,
+  isSeedId,
+  isUnstableTesseractBlock,
 } from '../assets/blocks/index';
 import {
   canActorEditTile,
@@ -65,23 +119,39 @@ import { parseDoorDestination } from './doors';
 import { computeTreeGrowDurationMs, trySpliceTree } from './farming';
 import type { PlayerActor } from './types';
 
-test('block asset folders have unique IDs and O(1) lookup integrity (V3.5 = 150 blocks + 140 seeds = 290 items)', () => {
+test('block asset folders have unique IDs and O(1) lookup integrity (V5.1 = 3,591 blocks + 3,618 seeds = 7,209 items)', () => {
   const allowedFolders = new Set(['terrain', 'buildings', 'locks', 'nature', 'backgrounds']);
   assert.equal(BLOCK_FOLDERS.length, 5);
-  assert.equal(ALL_BLOCKS.length, 150);
-  assert.equal(ALL_SEEDS.length, 140);
-  assert.equal(ALL_ITEMS.length, 290);
+  assert.equal(ALL_BLOCKS.length, 3591);
+  assert.equal(ALL_BLOCK_SEEDS.length, 3576);
+  assert.equal(ALL_GEAR_SEEDS.length, 41);
+  assert.equal(ALL_SEEDS.length, 3618);
+  assert.equal(ALL_ITEMS.length, 7209);
   assert.equal(BLOCK_BY_ID.size, ALL_ITEMS.length);
   for (const item of ALL_ITEMS) {
     assert.ok(item.id >= 1 && item.id <= 9999, `Item ID out of Firestore bounds: ${item.id}`);
     assert.ok(allowedFolders.has(item.folder), `Unexpected folder for #${item.id}: ${item.folder}`);
   }
   for (const id of [
-    50, 51, 52, 53, 54, 55, 56, 57, 60, 61, 62, 63, 76, 77, 78, 85, 86, 90, 115,
+    50, 51, 52, 53, 54, 56, 57, 60, 61, 62, 63, 76, 77, 78, 85, 86, 90, 115,
     137, 142, 144, 146, 149, 150, 151, 152, 154, 155, 156, 163, 164,
-    1001, 1004, 1010, 1017, 1034, 1076, 1077, 1146,
+    165, 172, 177, 182, 187, 191, 192, 193, 196, 197, 198, 201, 205, 206, 207, 208, 224,
+    225, 245, 247, 254, 263, 276, 289, 295, 308, 316, 325, 326, 327, 351, 364, 386, 404,
+    1001, 1004, 1010, 1017, 1034, 1076, 1077, 1146, 1165, 1196, 1205, 1208, 1224, 1245, 1351, 1404,
+    2001, 2041,
+    3000, 3001, 4600, 4601, 5638, 5639, 6610, 6611, 7188, 7189, 8060, 8061, 9418, 9419,
   ]) {
-    assert.ok(BLOCK_BY_ID.has(id), `Expected V3.5 item #${id}`);
+    assert.ok(BLOCK_BY_ID.has(id), `Expected V5.1 item #${id}`);
+  }
+  // Authentic Growtopia even/odd items.dat rule for IDs >= 3000 (Block = even, Seed = block + 1 odd)
+  const extBlock = BLOCK_BY_ID.get(3000);
+  const extSeed = BLOCK_BY_ID.get(3001);
+  assert.ok(extBlock && !extBlock.isSeed);
+  assert.ok(extSeed && extSeed.isSeed && extSeed.seedOf === 3000);
+  // Locks (#197, #198, #325, #326, #327) must NEVER generate seeds or drop gems
+  for (const lockId of [197, 198, 325, 326, 327]) {
+    assert.equal(BLOCK_BY_ID.has(1000 + lockId), false);
+    assert.deepEqual(BLOCK_BY_ID.get(lockId)?.gemRange, [0, 0]);
   }
 });
 
@@ -373,13 +443,13 @@ test('V2 Gem Store purchases and WL/DL/BGL lock conversions update currency clea
 
   const toBgl = convertLockCurrency('dl_to_bgl', [{ blockId: 24, count: 100 }]);
   assert.equal(toBgl.ok, true);
-  assert.equal(getItemCount(toBgl.backpack, 55), 1);
+  assert.equal(getItemCount(toBgl.backpack, 7188), 1);
   assert.equal(getItemCount(toBgl.backpack, 24), 0);
 
   const backDl = convertLockCurrency('bgl_to_dl', toBgl.backpack);
   assert.equal(backDl.ok, true);
   assert.equal(getItemCount(backDl.backpack, 24), 100);
-  assert.equal(getItemCount(backDl.backpack, 55), 0);
+  assert.equal(getItemCount(backDl.backpack, 7188), 0);
 
   assert.equal(convertLockCurrency('wl_to_dl', [{ blockId: 23, count: 50 }]).ok, false);
 });
@@ -484,11 +554,19 @@ test('V2 password strength evaluator and new slash commands', () => {
   assert.deepEqual(parseAndExecuteCommand('/kickall', { ...ctx, role: 'owner' }).effect, { type: 'kickall' });
 });
 
-test('V2.01 lock gem exploit fix: ALL lock blocks strictly have gemRange [0, 0] and no paired seeds', () => {
+test('V2.01 lock gem exploit fix: ALL lock blocks strictly have gemRange [0, 0] and no farmable gem-exploit seeds', () => {
   assert.ok(LOCK_BLOCKS.length >= 10);
   for (const lk of LOCK_BLOCKS) {
     assert.deepEqual(lk.gemRange, [0, 0], `Lock ${lk.name} (#${lk.id}) MUST drop 0 gems!`);
-    assert.equal(BLOCK_BY_ID.has(1000 + lk.id), false, `Lock ${lk.name} must not have a farmable seed`);
+    if (lk.id < 3000) {
+      assert.equal(BLOCK_BY_ID.has(1000 + lk.id), false, `Lock ${lk.name} must not have a farmable seed`);
+    } else {
+      const canonicalSeed = BLOCK_BY_ID.get(lk.id + 1);
+      if (canonicalSeed) {
+        assert.deepEqual(canonicalSeed.gemRange, [0, 0]);
+        assert.ok(!canonicalSeed.isFarmable, `Lock seed #${canonicalSeed.id} must not be farmable`);
+      }
+    }
   }
 });
 
@@ -935,6 +1013,562 @@ test('V3.5 all blocks have seeds (except locks) and dev/mod bedrock & door exit 
   world.fg[0] = 17; // Main Door
   assert.equal(canActorEditTile(world, 0, 0, 'u_mod', 'ModUser', 'moderator', new Map()).allowed, true);
   assert.equal(canActorEditTile(world, 0, 0, 'u_dev', 'DevAdmin', 'admin', new Map()).allowed, true);
+});
+
+test('V3.6 Display Box IDs, Fishing catalog rewards, dramatic rarity effect scaling, and /kill + /fish commands', () => {
+  // Exact Display Box (#19) & Mannequin (#96, #145) IDs only (NOT terrain #138-140)
+  assert.equal(isDisplayBoxBlock(19), true);
+  assert.equal(isDisplayBoxBlock(96), true);
+  assert.equal(isDisplayBoxBlock(145), true);
+  assert.equal(isDisplayBoxBlock(1), false);
+  assert.equal(isDisplayBoxBlock(138), false);
+  assert.equal(isDisplayBoxBlock(139), false);
+  assert.equal(makeDisplayBoxKey(12, 17), '12,17');
+
+  // Every fishing bonus block exists in BLOCK_BY_ID and Coral Block (#71) replaced Red Sand (#70)
+  for (const fish of FISH_CATALOG) {
+    assert.ok(fish.gemsReward > 0);
+    assert.ok(fish.weightMax >= fish.weightMin);
+    if (fish.bonusBlockId !== undefined) {
+      assert.ok(BLOCK_BY_ID.has(fish.bonusBlockId), `Missing bonus block #${fish.bonusBlockId}`);
+      assert.notEqual(fish.bonusBlockId, 70, 'Bonus block should not be Red Sand #70');
+    }
+  }
+  const rolled = rollFishCatch();
+  assert.ok(rolled.weight >= rolled.fish.weightMin && rolled.weight <= rolled.fish.weightMax);
+
+  // Dramatic catch effects scale monotonically from Common -> Mythic
+  const tiers = [5, 18, 40, 65, 88, 99].map((r) => getFishCatchEffect(r));
+  for (let i = 1; i < tiers.length; i++) {
+    assert.ok(tiers[i].trauma > tiers[i - 1].trauma, `trauma should increase at tier ${tiers[i].tier}`);
+    assert.ok(
+      tiers[i].particleCount > tiers[i - 1].particleCount,
+      `particleCount should increase at tier ${tiers[i].tier}`
+    );
+    assert.ok(
+      tiers[i].flashAlpha > tiers[i - 1].flashAlpha,
+      `flashAlpha should increase at tier ${tiers[i].tier}`
+    );
+    assert.ok(
+      tiers[i].bannerDurationMs > tiers[i - 1].bannerDurationMs,
+      `bannerDurationMs should increase at tier ${tiers[i].tier}`
+    );
+  }
+  assert.equal(tiers[0].dramaticRays, false);
+  assert.equal(tiers[5].dramaticRays, true);
+  assert.equal(tiers[5].soundName, 'catch_mythic');
+
+  // /kill and /fish commands work for regular players
+  const ctx = {
+    actorName: 'Fisher',
+    actorId: 'u9',
+    role: 'player' as const,
+    worldName: 'START',
+    worldOwnerId: 'u1',
+    worldWidth: 64,
+    worldHeight: 36,
+    gems: 100,
+  };
+  assert.deepEqual(parseAndExecuteCommand('/kill', ctx).effect, { type: 'kill_self' });
+  assert.deepEqual(parseAndExecuteCommand('/die', ctx).effect, { type: 'kill_self' });
+  assert.deepEqual(parseAndExecuteCommand('/fish', ctx).effect, { type: 'equip_rod' });
+  assert.deepEqual(parseAndExecuteCommand('/mancing', ctx).effect, { type: 'equip_rod' });
+
+  // Starter backpack ships with Display Box (#19) and Water (#36)
+  const bag = createStarterBackpack();
+  assert.ok(getItemCount(bag, 19) >= 1);
+  assert.ok(getItemCount(bag, 36) >= 8);
+});
+
+test('V3.7 wearables catalog, starter slots, bonuses, purchases, dramatic equip VFX & commands', () => {
+  // Unique IDs across all 41 wearables covering every slot (hand/shirt/shoes/hat/hair/back/ances)
+  assert.equal(WEARABLE_CATALOG.length, 41);
+  const idSet = new Set(WEARABLE_CATALOG.map((w) => w.id));
+  assert.equal(idSet.size, WEARABLE_CATALOG.length);
+
+  const starterOwned = getStarterOwnedWearables();
+  for (const meta of WEARABLE_SLOT_META) {
+    const inSlot = WEARABLE_CATALOG.filter((w) => w.slot === meta.slot);
+    assert.ok(inSlot.length >= 4, `slot ${meta.slot} should have >= 4 items`);
+    assert.ok(
+      inSlot.some((w) => starterOwned.includes(w.id)),
+      `slot ${meta.slot} should include at least 1 starter-owned item`
+    );
+  }
+
+  // Must include rods AND weapons inside hand slot
+  assert.ok(WEARABLE_CATALOG.filter((w) => w.slot === 'hand' && w.subtype === 'rod').length >= 3);
+  assert.ok(WEARABLE_CATALOG.filter((w) => w.slot === 'hand' && w.subtype === 'weapon').length >= 4);
+
+  // Passive stat stacking & safety caps
+  const mythicLoadout = {
+    hand: 'rod_mythic',
+    shirt: 'shirt_nebula',
+    shoes: 'shoes_angel',
+    hat: 'hat_crown',
+    hair: 'hair_inferno',
+    back: 'wing_rainbow',
+    ances: 'ances_tesseract',
+  };
+  const bonuses = computeGearBonuses(mythicLoadout);
+  assert.ok(bonuses.fishingLuck >= 30 && bonuses.fishingLuck <= 40);
+  assert.ok(bonuses.gemBonusPct > 0.5 && bonuses.gemBonusPct <= 0.85);
+  assert.ok(bonuses.jumpBonus > 0.2 && bonuses.jumpBonus <= 0.32);
+  assert.ok(bonuses.hpRegenBonus > 5);
+
+  const rodVis = getActiveRodVisual({ hand: 'rod_mythic' });
+  assert.equal(rodVis.id, 'rod_mythic');
+  assert.equal(rodVis.isShimmer, true);
+  assert.ok(rodVis.luckBonus >= 20);
+
+  // rollFishCatch handles positive/extreme/NaN luck safely
+  for (const luck of [0, 15, 40, 999, -5, Number.NaN]) {
+    const r = rollFishCatch(luck);
+    assert.ok(r.fish && r.weight >= r.fish.weightMin && r.weight <= r.fish.weightMax);
+  }
+
+  // Buy validation rejects insufficient gems and duplicate ownership
+  const failPoor = buyWearable('rod_mythic', 100, starterOwned);
+  assert.equal(failPoor.ok, false);
+  assert.equal(failPoor.gems, 100);
+
+  const okBuy = buyWearable('rod_gold', 1000, starterOwned);
+  assert.equal(okBuy.ok, true);
+  assert.equal(okBuy.gems, 1000 - 420);
+  assert.ok(okBuy.ownedIds.includes('rod_gold'));
+
+  const failDup = buyWearable('rod_gold', 1000, okBuy.ownedIds);
+  assert.equal(failDup.ok, false);
+
+  // Stored wearable sanitizer strips unknown IDs and mismatched slots
+  const sanitized = sanitizeStoredWearables({
+    owned: ['bad_id', 'hat_crown'],
+    equipped: { hat: 'hat_crown', back: 'hat_crown', ances: 'unowned_id' },
+  });
+  assert.ok(sanitized.owned.includes('hat_crown'));
+  assert.equal(sanitized.owned.includes('bad_id'), false);
+  assert.equal(sanitized.equipped.hat, 'hat_crown');
+  assert.equal(sanitized.equipped.back, undefined);
+  assert.equal(sanitized.equipped.ances, undefined);
+
+  // Equip transformation effects scale monotonically from Common -> Mythic
+  const eqTiers = [5, 18, 40, 65, 88, 99].map((r) => getEquipDramaticEffect(r));
+  for (let i = 1; i < eqTiers.length; i++) {
+    assert.ok(eqTiers[i].particleCount > eqTiers[i - 1].particleCount);
+    assert.ok(eqTiers[i].flashAlpha > eqTiers[i - 1].flashAlpha);
+    assert.ok(eqTiers[i].beamDuration > eqTiers[i - 1].beamDuration);
+  }
+  assert.equal(eqTiers[5].soundName, 'equip_mythic');
+  assert.equal(eqTiers[5].announceInChat, true);
+
+  // /gear opens Wardrobe for everyone; /givegear requires admin/owner
+  const playerCtx = {
+    actorName: 'Guest1',
+    actorId: 'u10',
+    role: 'player' as const,
+    worldName: 'START',
+    worldOwnerId: 'u1',
+    worldWidth: 64,
+    worldHeight: 36,
+    gems: 200,
+  };
+  assert.deepEqual(parseAndExecuteCommand('/gear', playerCtx).effect, {
+    type: 'open_modal',
+    modal: 'avatar',
+  });
+  assert.equal(parseAndExecuteCommand('/givegear all', playerCtx).ok, false);
+  assert.deepEqual(
+    parseAndExecuteCommand('/givegear all', { ...playerCtx, role: 'admin' }).effect,
+    { type: 'give_gear', targetId: 'all' }
+  );
+});
+
+test('V3.8 fishing catalog has zero Unicode emojis, globalAnnounce on legendary/mythic, and monotonic aura VFX scaling', () => {
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}✨✦★♪⚡💀🎣👕🎉🎲🎡🪙❄️🔥😈☢️👑💓]/u;
+  for (const fish of FISH_CATALOG) {
+    assert.equal('emoji' in fish, false, `fish ${fish.id} must not have emoji field`);
+    assert.equal(emojiRe.test(fish.name), false, `fish name ${fish.name} must not contain emoji`);
+    assert.equal(emojiRe.test(fish.description), false, `fish description for ${fish.id} must not contain emoji`);
+  }
+
+  const rarities = [8, 22, 45, 70, 88, 99];
+  const fxList = rarities.map((r) => getFishCatchEffect(r));
+  for (const fx of fxList) {
+    assert.equal(emojiRe.test(fx.headline), false, `headline "${fx.headline}" must not contain emoji`);
+  }
+
+  // globalAnnounce strictly true for Legendary & Mythic only
+  assert.equal(getFishCatchEffect(8).globalAnnounce, false);
+  assert.equal(getFishCatchEffect(22).globalAnnounce, false);
+  assert.equal(getFishCatchEffect(45).globalAnnounce, false);
+  assert.equal(getFishCatchEffect(70).globalAnnounce, false);
+  assert.equal(getFishCatchEffect(84).globalAnnounce, true);
+  assert.equal(getFishCatchEffect(92).globalAnnounce, true);
+  assert.equal(getFishCatchEffect(98).globalAnnounce, true);
+  assert.equal(getFishCatchEffect(99).globalAnnounce, true);
+
+  // Monotonic scaling of auraDurationSec, fishScale, hoverDurationSec, vignetteAlpha & lightningBolts
+  for (let i = 1; i < fxList.length; i++) {
+    assert.ok(fxList[i].auraDurationSec >= fxList[i - 1].auraDurationSec);
+    assert.ok(fxList[i].fishScale > fxList[i - 1].fishScale);
+    assert.ok(fxList[i].hoverDurationSec > fxList[i - 1].hoverDurationSec);
+    assert.ok(fxList[i].vignetteAlpha >= fxList[i - 1].vignetteAlpha);
+    assert.ok(fxList[i].lightningBolts >= fxList[i - 1].lightningBolts);
+  }
+  assert.ok(getFishCatchEffect(88).auraDurationSec >= 8);
+  assert.ok(getFishCatchEffect(99).auraDurationSec >= 12);
+  assert.ok(getFishCatchEffect(99).lightningBolts >= 6);
+});
+
+test('V3.9 pure-gem fishing (zero locks), Gear Seeds for all 41 wearables, Supporter trash-to-gems & /setsupporter', () => {
+  // 1. Fishing rewards are PURE GEMS only — zero Diamond Locks or bonus block drops
+  for (const fish of FISH_CATALOG) {
+    assert.equal(
+      fish.bonusBlockId,
+      undefined,
+      `Fish ${fish.id} must NOT drop locks or blocks (pure gems only)`
+    );
+    assert.equal(fish.bonusBlockCount, undefined);
+    assert.ok(fish.gemsReward > 0, `Fish ${fish.id} must award positive gems`);
+  }
+
+  // 2. Every wearable (41 total) has a unique plantable Gear Seed (ID 2001..2041 <= 9999)
+  assert.equal(ALL_GEAR_SEEDS.length, WEARABLE_CATALOG.length);
+  const seenSeedIds = new Set<number>();
+  for (const w of WEARABLE_CATALOG) {
+    const seedId = getSeedIdForWearable(w.id);
+    assert.ok(seedId !== null, `Missing seed for wearable ${w.id}`);
+    assert.ok(seedId > GEAR_SEED_ID_OFFSET && seedId <= 9999);
+    assert.equal(seenSeedIds.has(seedId), false, `Duplicate seed ID ${seedId}`);
+    seenSeedIds.add(seedId);
+    assert.equal(isSeedId(seedId), true);
+    assert.equal(isGearSeedId(seedId), true);
+    assert.equal(getWearableIdForSeed(seedId), w.id);
+    const seedDef = getBlock(seedId);
+    assert.ok(seedDef && seedDef.folder === 'nature' && seedDef.isSeed && seedDef.seedOfWearable === w.id);
+    assert.ok(getGearSeedPrice(w) >= 45);
+  }
+  assert.equal(isGearSeedId(1001), false);
+  assert.equal(isGearSeedId(23), false);
+
+  // 3. Supporter & Super Supporter upgrade costs
+  assert.equal(SUPPORTER_TIERS.length, 2);
+  assert.equal(getSupporterUpgradeCost('none', 'supporter'), 1500);
+  assert.equal(getSupporterUpgradeCost('none', 'super_supporter'), 4000);
+  assert.equal(getSupporterUpgradeCost('supporter', 'supporter'), null);
+  assert.equal(getSupporterUpgradeCost('supporter', 'super_supporter'), 2500);
+  assert.equal(getSupporterUpgradeCost('super_supporter', 'supporter'), null);
+  assert.equal(getSupporterUpgradeCost('super_supporter', 'super_supporter'), null);
+
+  // 4. Trash-to-Gems refund rules: regular = 0, locks ALWAYS 0, supporter < super_supporter
+  const chandelier = getBlock(51); // high rarity non-lock
+  const dirt = getBlock(1); // low rarity non-lock
+  assert.equal(computeTrashGemRefund(chandelier, 10, 'none'), 0);
+  assert.equal(computeTrashGemRefund(dirt, 50, 'none'), 0);
+  const supRefund = computeTrashGemRefund(chandelier, 10, 'supporter');
+  const superRefund = computeTrashGemRefund(chandelier, 10, 'super_supporter');
+  assert.ok(supRefund > 0, 'Supporter must get gems when trashing non-lock item');
+  assert.ok(superRefund > supRefund, 'Super Supporter must get strictly more gems than Supporter');
+  assert.equal(computeTrashGemRefund(dirt, 1, 'supporter'), 1);
+  assert.equal(computeTrashGemRefund(dirt, 1, 'super_supporter'), 2);
+  for (const lk of LOCK_BLOCKS) {
+    assert.equal(computeTrashGemRefund(lk, 5, 'none'), 0);
+    assert.equal(computeTrashGemRefund(lk, 5, 'supporter'), 0);
+    assert.equal(
+      computeTrashGemRefund(lk, 5, 'super_supporter'),
+      0,
+      `Lock block #${lk.id} must yield 0 gems even for Super Supporter`
+    );
+  }
+
+  // 5. Buying a Gear Seed validates gem balance and adds the exact seed ID to backpack
+  const startBag = createStarterBackpack();
+  const poorBuy = buyGearSeed('rod_mythic', 10, startBag);
+  assert.equal(poorBuy.ok, false);
+  const richBuy = buyGearSeed('rod_gold', 5000, startBag);
+  assert.equal(richBuy.ok, true);
+  assert.ok(richBuy.seedId && isGearSeedId(richBuy.seedId));
+  assert.equal(getItemCount(richBuy.backpack, richBuy.seedId!), 1);
+  assert.equal(richBuy.gems, 5000 - (richBuy.costGems ?? 0));
+
+  // 6. /setsupporter requires Admin or Owner
+  const baseCtx = {
+    actorName: 'Tester',
+    actorId: 'u_test',
+    role: 'player' as const,
+    worldName: 'START',
+    worldOwnerId: 'u1',
+    worldWidth: 64,
+    worldHeight: 36,
+    gems: 500,
+  };
+  assert.equal(parseAndExecuteCommand('/setsupporter super', baseCtx).ok, false);
+  assert.deepEqual(
+    parseAndExecuteCommand('/setsupporter super', { ...baseCtx, role: 'admin' }).effect,
+    { type: 'set_supporter', tier: 'super_supporter' }
+  );
+  assert.deepEqual(
+    parseAndExecuteCommand('/setsupporter sup', { ...baseCtx, role: 'owner' }).effect,
+    { type: 'set_supporter', tier: 'supporter' }
+  );
+  assert.deepEqual(
+    parseAndExecuteCommand('/setsupporter none', { ...baseCtx, role: 'owner' }).effect,
+    { type: 'set_supporter', tier: 'none' }
+  );
+});
+
+test('V5.1 Growtopia canonical items.dat IDs: Blue Gem Lock #7188/#7189 & Magplant 5000 #5638/#5639 + /find integration', () => {
+  const bgl = BLOCK_BY_ID.get(7188);
+  assert.ok(bgl, 'Block #7188 missing from BLOCK_BY_ID');
+  assert.equal(bgl.name, 'Blue Gem Lock');
+  assert.equal(bgl.code, 'blue_gem_lock');
+  assert.equal(bgl.isLock, true);
+  assert.deepEqual(bgl.gemRange, [0, 0]);
+
+  const bglSeed = BLOCK_BY_ID.get(7189);
+  assert.ok(bglSeed, 'Seed #7189 missing from BLOCK_BY_ID');
+  assert.equal(bglSeed.name, 'Blue Gem Lock Seed');
+  assert.equal(bglSeed.isSeed, true);
+  assert.equal(bglSeed.seedOf, 7188);
+
+  const mag = BLOCK_BY_ID.get(5638);
+  assert.ok(mag, 'Block #5638 missing from BLOCK_BY_ID');
+  assert.equal(mag.name, 'Magplant 5000');
+
+  const magSeed = BLOCK_BY_ID.get(5639);
+  assert.ok(magSeed, 'Seed #5639 missing from BLOCK_BY_ID');
+  assert.equal(magSeed.name, 'Magplant 5000 Seed');
+  assert.equal(magSeed.isSeed, true);
+  assert.equal(magSeed.seedOf, 5638);
+
+  const ctx = {
+    actorName: 'Player1',
+    actorId: 'u1',
+    role: 'player' as const,
+    worldName: 'START',
+    worldOwnerId: 'u1',
+    worldWidth: 64,
+    worldHeight: 36,
+    gems: 0,
+  };
+
+  const res7188 = parseAndExecuteCommand('/find 7188', ctx);
+  assert.equal(res7188.ok, true);
+  assert.ok(res7188.lines.some((l) => l.includes('#7188 Blue Gem Lock')));
+
+  const res7189 = parseAndExecuteCommand('/find 7189', ctx);
+  assert.equal(res7189.ok, true);
+  assert.ok(res7189.lines.some((l) => l.includes('#7189 Blue Gem Lock Seed')));
+
+  const resBgl = parseAndExecuteCommand('/find bgl', ctx);
+  assert.equal(resBgl.ok, true);
+  assert.ok(resBgl.lines.some((l) => l.includes('#7188 Blue Gem Lock')));
+
+  const res5638 = parseAndExecuteCommand('/find 5638', ctx);
+  assert.equal(res5638.ok, true);
+  assert.ok(res5638.lines.some((l) => l.includes('#5638 Magplant 5000')));
+
+  const res5639 = parseAndExecuteCommand('/find 5639', ctx);
+  assert.equal(res5639.ok, true);
+  assert.ok(res5639.lines.some((l) => l.includes('#5639 Magplant 5000 Seed')));
+
+  // Collector machines & dl_to_bgl splice recipe alignment
+  assert.equal(isMagplantBlock(146), true);
+  assert.equal(isMagplantBlock(5638), true);
+  assert.equal(isMagplantBlock(147), false);
+  assert.equal(isGaiaBeaconBlock(147), true);
+  assert.equal(isGaiaBeaconBlock(148), false);
+  assert.equal(isUnstableTesseractBlock(148), true);
+  assert.equal(isUnstableTesseractBlock(5638), false);
+  assert.equal(computeCanonicalSeedId(5638), 5639);
+  assert.equal(computeCanonicalSeedId(146), 1146);
+
+  const dlToBglRecipe = SPLICE_RECIPES.find((r) => r.id === 'dl_to_bgl');
+  assert.ok(dlToBglRecipe);
+  assert.equal(dlToBglRecipe.outputId, 7188);
+});
+
+test('All worlds guarantee unobstructed left/right spawn walking & findClearSpawnTile rescues trapped spawns', () => {
+  const makePlayerAt = (tx: number, ty: number): PlayerActor => ({
+    x: tx * TILE_SIZE + (TILE_SIZE - 22) * 0.5,
+    y: ty * TILE_SIZE + (TILE_SIZE - 28) - 1,
+    vx: 0,
+    vy: 0,
+    w: 22,
+    h: 28,
+    facing: 1,
+    grounded: true,
+    inWater: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    walkDist: 0,
+    scaleX: 1,
+    scaleY: 1,
+    punchTimer: 0,
+    punchAngle: 0,
+    hurtTimer: 0,
+    displayName: 'Walker',
+    role: 'player',
+    avatarColor: '#2563EB',
+  });
+
+  const baseInput = {
+    left: false,
+    right: false,
+    down: false,
+    jumpHeld: false,
+    jumpJustPressed: false,
+    jumpJustReleased: false,
+  };
+
+  for (const worldName of ['START', 'BUYWL', 'FARM', 'TRADE', 'SKY', 'CAVE', 'WALKTEST']) {
+    const world = generateWorld(worldName, 'u1', 'Walker');
+
+    const pLeft = makePlayerAt(world.spawnX, world.spawnY);
+    assert.equal(isPlayerTrappedInSolid(pLeft, world), false, `${worldName} spawn must not overlap solid`);
+    const startLeftX = pLeft.x;
+    for (let f = 0; f < 45; f++) {
+      stepPlayerPhysics(pLeft, world, { ...baseInput, left: true }, 1 / 60);
+    }
+    assert.ok(
+      startLeftX - pLeft.x >= 90,
+      `${worldName} must allow walking left freely from spawn (moved ${Math.round(startLeftX - pLeft.x)}px)`
+    );
+
+    const pRight = makePlayerAt(world.spawnX, world.spawnY);
+    const startRightX = pRight.x;
+    for (let f = 0; f < 45; f++) {
+      stepPlayerPhysics(pRight, world, { ...baseInput, right: true }, 1 / 60);
+    }
+    assert.ok(
+      pRight.x - startRightX >= 90,
+      `${worldName} must allow walking right freely from spawn (moved ${Math.round(pRight.x - startRightX)}px)`
+    );
+  }
+
+  // Simulate corrupted/edited world where solid blocks cover spawn tile & verify rescue
+  const blockedWorld = generateWorld('WALKTEST', 'u1', 'Walker');
+  const sx = blockedWorld.spawnX;
+  const sy = blockedWorld.spawnY;
+  blockedWorld.fg[sy * blockedWorld.width + sx] = 2;
+  blockedWorld.fg[sy * blockedWorld.width + (sx - 1)] = 2;
+  blockedWorld.fg[sy * blockedWorld.width + (sx + 1)] = 2;
+
+  const trappedPlayer = makePlayerAt(sx, sy);
+  assert.equal(isPlayerTrappedInSolid(trappedPlayer, blockedWorld), true);
+
+  const safeTile = findClearSpawnTile(blockedWorld);
+  const rescuedPlayer = makePlayerAt(safeTile.tx, safeTile.ty);
+  assert.equal(isPlayerTrappedInSolid(rescuedPlayer, blockedWorld), false);
+
+  const x0 = rescuedPlayer.x;
+  for (let f = 0; f < 30; f++) {
+    stepPlayerPhysics(rescuedPlayer, blockedWorld, { ...baseInput, right: true }, 1 / 60);
+  }
+  assert.ok(rescuedPlayer.x - x0 > 40, 'Rescued player must be able to walk horizontally');
+});
+
+test('Magplant 5000 filtered internal storage, BFG Remote placement, and Gaia/Tesseract GAUT separation', () => {
+  assert.equal(getCollectorKind(5638), 'magplant');
+  assert.equal(getCollectorKind(146), 'magplant');
+  assert.equal(getCollectorKind(147), 'gaia');
+  assert.equal(getCollectorKind(148), 'tesseract');
+  assert.equal(getCollectorKind(1), null);
+
+  assert.equal(getCollectorMaxCapacity('magplant'), 100_000);
+  assert.equal(getCollectorMaxCapacity('gaia'), 5_000);
+  assert.equal(getCollectorMaxCapacity('tesseract'), 5_000);
+
+  // 1. Empty Magplant refuses ALL drops (never pulls gems or random blocks before an item is inserted)
+  let mag = createDefaultCollector(10, 15, 5638, 'u_owner', 'Owner');
+  assert.equal(mag.itemBlockId, null);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'gem', amount: 15 }), false);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'block', blockId: 76, amount: 2 }), false);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'block', blockId: 1001, amount: 1 }), false);
+
+  // 2. Insert Laser Grid (#76, x10): Magplant locks filter to #76 and ignores Dirt (#1), Seeds (#1001), & Gems
+  const dep = depositToCollector(mag, 76, 10);
+  assert.equal(dep.ok, true);
+  assert.equal(dep.deposited, 10);
+  mag = dep.machine;
+  assert.equal(mag.itemBlockId, 76);
+  assert.equal(mag.itemCount, 10);
+
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'block', blockId: 76, amount: 4 }), true);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'block', blockId: 1, amount: 4 }), false);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'block', blockId: 1001, amount: 1 }), false);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'gem', amount: 20 }), false);
+
+  // Mismatched deposit rejected while #76 is locked
+  const badDep = depositToCollector(mag, 1, 5);
+  assert.equal(badDep.ok, false);
+
+  // Absorb matching drop directly into Magplant internal storage (never player bag)
+  const abs = absorbDropIntoCollector(mag, 76, 5);
+  assert.equal(abs.absorbed, 5);
+  assert.equal(abs.remainder, 0);
+  mag = abs.machine;
+  assert.equal(mag.itemCount, 15);
+
+  // 3. Partial withdraw preserves filter; full withdraw resets filter; Remote keeps filter at 0 for BFG
+  const wPart = withdrawFromCollector(mag, 14);
+  assert.equal(wPart.taken, 14);
+  assert.equal(wPart.blockId, 76);
+  mag = wPart.machine;
+  assert.equal(mag.itemCount, 1);
+  assert.equal(mag.itemBlockId, 76);
+
+  // Cannot clear filter while itemCount > 0
+  assert.equal(clearCollectorFilter(mag).ok, false);
+
+  // Remote consumes last item (#76) -> count=0, filter remains #76 so breaking block sucks it right back!
+  const remUse = consumeOneFromCollectorRemote(mag);
+  assert.equal(remUse.ok, true);
+  assert.equal(remUse.blockId, 76);
+  mag = remUse.machine;
+  assert.equal(mag.itemCount, 0);
+  assert.equal(mag.itemBlockId, 76);
+  assert.equal(canCollectorAttractDrop(mag, { kind: 'block', blockId: 76, amount: 1 }), true);
+
+  // Clear filter succeeds when empty
+  const cleared = clearCollectorFilter(mag);
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.machine.itemBlockId, null);
+
+  // Full withdraw resets filter to null too
+  const depFull = depositToCollector(cleared.machine, 1, 5).machine;
+  const wFull = withdrawFromCollector(depFull, 100);
+  assert.equal(wFull.taken, 5);
+  assert.equal(wFull.machine.itemCount, 0);
+  assert.equal(wFull.machine.itemBlockId, null);
+
+  // 4. GAUT machines: Gaia (Seed ONLY) vs Unstable Tesseract (Block ONLY), distinct from Magplant
+  assert.equal(isItemCompatibleWithCollector('gaia', 1001), true);
+  assert.equal(isItemCompatibleWithCollector('gaia', 5639), true);
+  assert.equal(isItemCompatibleWithCollector('gaia', 76), false);
+
+  assert.equal(isItemCompatibleWithCollector('tesseract', 76), true);
+  assert.equal(isItemCompatibleWithCollector('tesseract', 1), true);
+  assert.equal(isItemCompatibleWithCollector('tesseract', 1001), false);
+
+  let gaia = createDefaultCollector(14, 15, 147, 'u_owner', 'Owner');
+  assert.equal(depositToCollector(gaia, 76, 5).ok, false);
+  // Empty GAUT does not attract until item inserted OR autoLockFirst enabled
+  assert.equal(canCollectorAttractDrop(gaia, { kind: 'block', blockId: 1001, amount: 1 }), false);
+  gaia = { ...gaia, autoLockFirst: true };
+  assert.equal(canCollectorAttractDrop(gaia, { kind: 'block', blockId: 1001, amount: 1 }), true);
+  assert.equal(canCollectorAttractDrop(gaia, { kind: 'block', blockId: 76, amount: 1 }), false);
+  // Remote cannot consume from GAUT
+  gaia = depositToCollector(gaia, 1001, 2).machine;
+  assert.equal(consumeOneFromCollectorRemote(gaia).ok, false);
+
+  // Capacity clamping preserves drop remainder
+  let tess = createDefaultCollector(16, 15, 148, 'u_owner', 'Owner');
+  tess = depositToCollector(tess, 1, 4998).machine;
+  const overflowAbs = absorbDropIntoCollector(tess, 1, 5);
+  assert.equal(overflowAbs.absorbed, 2);
+  assert.equal(overflowAbs.remainder, 3);
+  assert.equal(overflowAbs.machine.itemCount, 5000);
 });
 
 

@@ -2,11 +2,13 @@ import type { BlockFolder } from '../assets/blocks/index';
 
 export type Role = 'owner' | 'admin' | 'moderator' | 'vip' | 'player';
 
+export type SupporterTier = 'none' | 'supporter' | 'super_supporter';
+
 export type GamePhase = 'title' | 'playing' | 'paused';
 
 export type WorldTheme = 'daylight' | 'sunset' | 'night' | 'harvest' | 'crystal';
 
-export type ToolMode = 'fist' | 'wrench' | 'block';
+export type ToolMode = 'fist' | 'wrench' | 'rod' | 'block' | 'magplant_remote';
 
 export interface InventorySlot {
   blockId: number;
@@ -54,8 +56,10 @@ export interface ChatMessage {
   id: string;
   sender: string;
   role?: Role;
+  supporterTier?: SupporterTier;
   text: string;
-  kind: 'chat' | 'system' | 'success' | 'warning' | 'error' | 'command';
+  kind: 'chat' | 'global' | 'system' | 'success' | 'warning' | 'error' | 'command';
+  badge?: string;
   timestamp: number;
 }
 
@@ -123,6 +127,32 @@ export interface NearbyDoorInfo {
   isMainDoor: boolean;
 }
 
+export interface FishCatchEvent {
+  id: number;
+  fishId: string;
+  name: string;
+  rarity: number;
+  tier: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
+  headline: string;
+  weight: number;
+  gemsReward: number;
+  bonusBlockId?: number;
+  bonusBlockCount?: number;
+  description: string;
+  durationMs: number;
+  dramaticRays: boolean;
+  worldName?: string;
+  globalAnnounce?: boolean;
+}
+
+export interface ActiveRemoteInfo {
+  tileKey: string;
+  tx: number;
+  ty: number;
+  itemBlockId: number | null;
+  itemCount: number;
+}
+
 export interface HudSnapshot {
   worldName: string;
   worldTheme: WorldTheme;
@@ -140,6 +170,13 @@ export interface HudSnapshot {
   activeEmote?: EmoteId | null;
   modFlags?: PlayerModFlags;
   inWater?: boolean;
+  hp?: number;
+  maxHp?: number;
+  isDead?: boolean;
+  respawnTimer?: number;
+  deathCause?: string;
+  fishingState?: 'idle' | 'waiting' | 'bite';
+  activeRemote?: ActiveRemoteInfo | null;
 }
 
 export interface WorldSummary {

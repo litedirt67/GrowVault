@@ -412,3 +412,74 @@ export function doesPlayerTouchDrop(
   );
 }
 
+export function isPlayerTrappedInSolid(
+  player: Pick<PlayerActor, 'x' | 'y' | 'w' | 'h'>,
+  world: WorldData,
+  isTileBlocked?: (tx: number, ty: number) => boolean
+): boolean {
+  const blockedAt = isTileBlocked ?? (() => false);
+  const leftTx = Math.floor((player.x + 2) / TILE_SIZE);
+  const rightTx = Math.floor((player.x + player.w - 2) / TILE_SIZE);
+  const topTy = Math.floor((player.y + 2) / TILE_SIZE);
+  const botTy = Math.floor((player.y + player.h - 2) / TILE_SIZE);
+
+  for (let ty = topTy; ty <= botTy; ty++) {
+    for (let tx = leftTx; tx <= rightTx; tx++) {
+      const col = getTileCollision(world, tx, ty);
+      if (col === 'solid' || col === 'bounce' || col === 'hazard' || blockedAt(tx, ty)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function findClearSpawnTile(
+  world: WorldData,
+  isTileBlocked?: (tx: number, ty: number) => boolean
+): { tx: number; ty: number } {
+  const blockedAt = isTileBlocked ?? (() => false);
+  const isPassableTile = (tx: number, ty: number): boolean => {
+    if (tx < 0 || tx >= world.width || ty < 0 || ty >= world.height) return false;
+    const col = getTileCollision(world, tx, ty);
+    return col !== 'solid' && col !== 'bounce' && col !== 'hazard' && !blockedAt(tx, ty);
+  };
+
+  const baseTx = Math.max(1, Math.min(world.width - 2, Math.floor(world.spawnX)));
+  const baseTy = Math.max(1, Math.min(world.height - 2, Math.floor(world.spawnY)));
+  if (isPassableTile(baseTx, baseTy)) {
+    return { tx: baseTx, ty: baseTy };
+  }
+
+  for (let radius = 1; radius < Math.max(world.width, world.height); radius++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = 0; dx <= radius; dx++) {
+        const candidates = dx === 0 ? [0] : [-dx, dx];
+        for (const ox of candidates) {
+          const cx = baseTx + ox;
+          const cy = baseTy + dy;
+          if (isPassableTile(cx, cy) && (isPassableTile(cx - 1, cy) || isPassableTile(cx + 1, cy))) {
+            return { tx: cx, ty: cy };
+          }
+        }
+      }
+    }
+  }
+  for (let radius = 1; radius < Math.max(world.width, world.height); radius++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = 0; dx <= radius; dx++) {
+        const candidates = dx === 0 ? [0] : [-dx, dx];
+        for (const ox of candidates) {
+          const cx = baseTx + ox;
+          const cy = baseTy + dy;
+          if (isPassableTile(cx, cy)) {
+            return { tx: cx, ty: cy };
+          }
+        }
+      }
+    }
+  }
+  return { tx: baseTx, ty: baseTy };
+}
+
+

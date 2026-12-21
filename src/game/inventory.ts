@@ -30,6 +30,8 @@ export function createStarterBackpack(): InventorySlot[] {
     { blockId: 1010, count: 3 }, // Wood Planks Seed
     { blockId: 33, count: 10 }, // Glow Mushroom
     { blockId: 37, count: 6 }, // Pinball Bumper
+    { blockId: 19, count: 2 }, // Display Box Showcase
+    { blockId: 36, count: 16 }, // Water (mancing pakai Rod [R]!)
   ];
 }
 
@@ -59,6 +61,9 @@ export function createStarterVaultStorage(): StorageSlot[] {
     { blockId: 40, folder: 'backgrounds', count: 240 },
     { blockId: 43, folder: 'backgrounds', count: 60 },
     { blockId: 45, folder: 'backgrounds', count: 48 },
+    { blockId: 5638, folder: 'buildings', count: 2 }, // Magplant 5000
+    { blockId: 147, folder: 'buildings', count: 1 }, // Gaia's Beacon (GAUT)
+    { blockId: 148, folder: 'buildings', count: 1 }, // Unstable Tesseract (GAUT)
     { blockId: 1010, folder: 'buildings', count: 10 }, // Wood Planks Seed
     { blockId: 1011, folder: 'buildings', count: 8 }, // Red Brick Seed
     { blockId: 1078, folder: 'buildings', count: 6 }, // Fish Tank Seed

@@ -67,6 +67,10 @@ export function generateWorld(
           setTile(fg, width, height, x, y, 2); // Grass
         } else if (y >= height - 6 && rand() < 0.16) {
           setTile(fg, width, height, x, y, 34); // Lava pockets deep down
+        } else if (y >= groundY + 8 && rand() < 0.04) {
+          setTile(fg, width, height, x, y, 245); // Mythril ore rare vein
+        } else if (y >= groundY + 6 && rand() < 0.05) {
+          setTile(fg, width, height, x, y, rand() < 0.5 ? 172 : 171); // Ruby & Topaz ore specks
         } else if (y >= groundY + 6 && rand() < 0.08) {
           setTile(fg, width, height, x, y, 35); // Crystal ore veins!
         } else if (rand() < 0.14) {
@@ -81,24 +85,28 @@ export function generateWorld(
     spawnX = 32;
     spawnY = groundY - 1;
     for (let x = 25; x <= 39; x++) {
-      setTile(fg, width, height, x, groundY, x >= 30 && x <= 34 ? 14 : 2);
+      setTile(fg, width, height, x, groundY, x >= 30 && x <= 34 ? 234 : x === 29 || x === 35 ? 14 : 2);
     }
     setTile(fg, width, height, spawnX, groundY, 4); // Bedrock under spawn door
     setTile(fg, width, height, spawnX, spawnY, 17); // Main Door
 
-    // Iconic World Lock gold pedestal right beside spawn (clear path around player!)
-    setTile(fg, width, height, spawnX + 3, groundY - 1, 12); // Castle stone plinth
-    setTile(fg, width, height, spawnX + 3, groundY - 2, 23); // World Lock
-    setTile(fg, width, height, spawnX - 3, groundY - 1, 18); // Sign board
+    // Iconic World Lock gold pedestal & street lamps with wide clear spawn plaza (x: 27..38 open ground!)
+    setTile(fg, width, height, spawnX + 5, groundY - 4, 30); // Floating platform pedestal
+    setTile(fg, width, height, spawnX + 5, groundY - 5, 23); // World Lock showcased above plaza
+    setTile(fg, width, height, spawnX - 3, groundY - 1, 18); // Sign board (non-blocking)
+    setTile(fg, width, height, 25, groundY - 1, 271); // Street Lamp left plaza
+    setTile(fg, width, height, 38, groundY - 1, 271); // Street Lamp right plaza
+    setTile(fg, width, height, 24, groundY - 1, 182); // Cozy Campfire outside cottage
+    setTile(fg, width, height, 11, groundY - 1, 195); // Marble Fountain beside pond
 
-    // Cozy timber & glass Storage Vault House on the left (x: 13..22)
+    // Cozy timber & glass Storage Vault House on the left (x: 13..22) with V5.0 Red Shingle Roof!
     for (let x = 13; x <= 22; x++) {
       setTile(fg, width, height, x, groundY, 12);
-      setTile(fg, width, height, x, groundY - 5, 11); // Brick roof eaves
-      if (x >= 14 && x <= 21) setTile(fg, width, height, x, groundY - 6, 11);
-      if (x >= 16 && x <= 19) setTile(fg, width, height, x, groundY - 7, 11);
+      setTile(fg, width, height, x, groundY - 5, 263); // Red Shingle Roof eaves
+      if (x >= 14 && x <= 21) setTile(fg, width, height, x, groundY - 6, 263);
+      if (x >= 16 && x <= 19) setTile(fg, width, height, x, groundY - 7, 263);
       for (let y = groundY - 4; y <= groundY - 1; y++) {
-        setTile(bg, width, height, x, y, 41); // Cedar interior wall
+        setTile(bg, width, height, x, y, x >= 15 && x <= 16 ? 403 : 41); // Library shelf + Cedar wall
       }
     }
     for (let y = groundY - 4; y <= groundY - 1; y++) {
@@ -106,6 +114,8 @@ export function generateWorld(
       setTile(fg, width, height, 22, y, y === groundY - 1 ? 16 : 10); // White door entrance
     }
     setTile(fg, width, height, 15, groundY - 1, 52); // Treasure Chest (Wrench -> Vault!)
+    setTile(fg, width, height, 17, groundY - 1, 289); // Classic Jukebox
+    setTile(fg, width, height, 19, groundY - 1, 187); // Arcade Machine
     setTile(fg, width, height, 17, groundY - 2, 19); // Display box
     setTile(fg, width, height, 19, groundY - 2, 19); // Display box
     setTile(fg, width, height, 17, groundY - 4, 51); // Golden Chandelier
@@ -113,33 +123,37 @@ export function generateWorld(
     setTile(fg, width, height, 23, groundY - 1, 56); // Weather Machine outside cottage!
     setTile(fg, width, height, 39, groundY - 1, 57); // Warp Portal gate to quick-travel!
 
-    // Gem Sapling & Growtopia Two-Color Seed Tree Orchard on the right (x: 41..55)
-    setTile(fg, width, height, 41, groundY - 1, 1077); // Pepper Tree (ripe two-color tree!)
-    setTile(fg, width, height, 44, groundY - 1, 32);   // Gem Sapling
-    setTile(fg, width, height, 47, groundY - 1, 1076); // Laser Grid Tree
-    setTile(fg, width, height, 50, groundY - 1, 1078); // Fish Tank Tree
-    setTile(fg, width, height, 53, groundY - 1, 1002); // Grass Tree
-    for (let x = 42; x <= 52; x++) {
+    // Diverse 8-Canopy Growtopia Seed Tree Orchard on the right (x: 41..55)
+    // blockId % 8 hits all silhouettes: 0 Oak, 1 Dome, 2 Pine, 3 Palm, 4 Crystal, 5 Sakura, 6 Willow, 7 Mushroom!
+    setTile(fg, width, height, 41, groundY - 1, 1336); // Sakura Tree (336%8=0 Oak/Cherry or pick exact mods)
+    setTile(fg, width, height, 43, groundY - 1, 1077); // Pepper Tree (77%8=5 Sakura pagoda!)
+    setTile(fg, width, height, 45, groundY - 1, 1078); // Fish Tank Tree (78%8=6 Weeping Willow!)
+    setTile(fg, width, height, 47, groundY - 1, 1079); // Sugar Cane Tree (79%8=7 Giant Mushroom!)
+    setTile(fg, width, height, 49, groundY - 1, 1076); // Laser Grid Tree (76%8=4 Crystal Spire!)
+    setTile(fg, width, height, 51, groundY - 1, 1011); // Red Brick Tree (11%8=3 Palm!)
+    setTile(fg, width, height, 53, groundY - 1, 1002); // Grass Tree (2%8=2 Pine!)
+    setTile(fg, width, height, 55, groundY - 1, 1113); // Bushy Dome Tree (113%8=1 Dome!)
+    for (let x = 42; x <= 53; x++) {
       setTile(fg, width, height, x, groundY - 4, 30); // One-way Wood Platform
     }
     setTile(fg, width, height, 43, groundY - 5, 32);   // Upper Gem Sapling
-    setTile(fg, width, height, 47, groundY - 5, 1011); // Upper Red Brick Tree
+    setTile(fg, width, height, 47, groundY - 5, 1364); // Upper Red Toadstool Tree
     setTile(fg, width, height, 51, groundY - 5, 1115); // Upper Rainbow Tree
     setTile(fg, width, height, 28, groundY - 1, 86);   // Wooden Door (linked to FARM!)
     setTile(fg, width, height, 36, groundY - 1, 90);   // Golden Door (linked to BUYWL!)
 
     // Lush handcrafted pixel trees framing the vista
-    for (const tx of [7, 26, 57]) {
+    for (const tx of [7, 26, 58]) {
       for (let y = groundY - 4; y <= groundY - 1; y++) {
         setTile(bg, width, height, tx, y, 41);
       }
       for (let dx = -2; dx <= 2; dx++) {
-        setTile(fg, width, height, tx + dx, groundY - 5, 31);
+        setTile(fg, width, height, tx + dx, groundY - 5, tx === 7 ? 336 : 31);
         if (Math.abs(dx) <= 1) {
-          setTile(fg, width, height, tx + dx, groundY - 6, 31);
+          setTile(fg, width, height, tx + dx, groundY - 6, tx === 7 ? 336 : 31);
         }
       }
-      setTile(fg, width, height, tx, groundY - 7, 31);
+      setTile(fg, width, height, tx, groundY - 7, tx === 7 ? 336 : 31);
     }
 
     // Spring Water pond on far left
@@ -149,13 +163,13 @@ export function generateWorld(
     }
 
     // Floating sky parkour island shifted right so central sky frames title cleanly
-    setTile(fg, width, height, 37, groundY - 1, 37); // Pinball bumper!
+    setTile(fg, width, height, 39, groundY - 1, 37); // Pinball bumper (4+ tiles clear right of spawn!)
     for (let x = 43; x <= 51; x++) {
       setTile(fg, width, height, x, groundY - 7, 30);
     }
     setTile(fg, width, height, 47, groundY - 8, 24); // Diamond Lock trophy!
     setTile(fg, width, height, 45, groundY - 8, 54); // Golden Trophy!
-    setTile(fg, width, height, 49, groundY - 8, 33); // Glow Mushroom
+    setTile(fg, width, height, 49, groundY - 8, 365); // Luminous Shroom
 
     // Underground glowing crystal grotto directly beneath plaza
     for (let y = groundY + 4; y <= groundY + 8; y++) {
@@ -167,13 +181,15 @@ export function generateWorld(
       }
     }
     setTile(fg, width, height, 29, groundY + 7, 33);
-    setTile(fg, width, height, 35, groundY + 7, 33);
+    setTile(fg, width, height, 35, groundY + 7, 365);
+    setTile(fg, width, height, 30, groundY + 8, 172);
     setTile(fg, width, height, 31, groundY + 8, 35);
+    setTile(fg, width, height, 32, groundY + 8, 245);
     setTile(fg, width, height, 33, groundY + 8, 35);
-    setTile(fg, width, height, 32, groundY + 8, 35);
+    setTile(fg, width, height, 34, groundY + 8, 171);
   } else if (name === 'FARM') {
     theme = 'harvest';
-    spawnX = 6;
+    spawnX = 7;
     spawnY = groundY - 1;
     for (let y = groundY; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -183,18 +199,18 @@ export function generateWorld(
     }
     setTile(fg, width, height, spawnX, groundY, 4);
     setTile(fg, width, height, spawnX, spawnY, 17);
-    setTile(fg, width, height, spawnX + 2, groundY - 1, 23);
+    setTile(fg, width, height, 2, groundY - 1, 23); // World Lock left of plaza
 
     // Clean 4-story Growtopia farm grid!
     for (const rowY of [groundY - 3, groundY - 6, groundY - 9, groundY - 12]) {
-      for (let x = 10; x <= width - 6; x++) {
+      for (let x = 13; x <= width - 6; x++) {
         setTile(fg, width, height, x, rowY, 30);
         if (x % 2 === 0) {
           setTile(fg, width, height, x, rowY - 1, 32); // Gem Saplings
         }
       }
     }
-    setTile(fg, width, height, 8, groundY - 1, 37);
+    setTile(fg, width, height, 12, groundY - 1, 37);
     setTile(fg, width, height, width - 4, groundY - 1, 37);
   } else if (name === 'TRADE') {
     theme = 'sunset';
@@ -250,8 +266,8 @@ export function generateWorld(
           setTile(fg, width, height, x, isl.cy + 2, 35);
         }
       }
-      setTile(fg, width, height, isl.cx - 2, isl.cy - 1, 37);
-      setTile(fg, width, height, isl.cx + 2, isl.cy - 1, 33);
+      setTile(fg, width, height, isl.cx - (isl.cx === spawnX ? 4 : 2), isl.cy - 1, 37);
+      setTile(fg, width, height, isl.cx + (isl.cx === spawnX ? 4 : 2), isl.cy - 1, 33);
     }
     setTile(fg, width, height, spawnX, spawnY + 1, 4);
     setTile(fg, width, height, spawnX, spawnY, 17);
@@ -295,19 +311,19 @@ export function generateWorld(
         setTile(fg, width, height, x, groundY - 4, 30);
       }
     }
-    // Vending Machine stalls & lock showcases
+    // Vending Machine stalls & lock showcases (keep central spawn corridor x: 27..37 wide open!)
     for (let x = 13; x <= 51; x += 4) {
-      if (Math.abs(x - spawnX) <= 3) continue;
+      if (Math.abs(x - spawnX) <= 5) continue;
       setTile(fg, width, height, x, groundY - 1, 50); // Vending Machine
       setTile(fg, width, height, x + 1, groundY - 1, 18); // Price sign
       setTile(fg, width, height, x, groundY - 5, x % 8 === 1 ? 24 : 23); // DL / WL
       setTile(fg, width, height, x + 1, groundY - 5, 54); // Golden Trophy
     }
-    // Centerpiece Blue Gem Lock & Treasure Vault above spawn
-    setTile(fg, width, height, spawnX - 2, groundY - 1, 52); // Treasure Chest
-    setTile(fg, width, height, spawnX + 2, groundY - 1, 56); // Weather Machine
+    // Centerpiece Blue Gem Lock & Treasure Vault safely clear of ground walking lane
+    setTile(fg, width, height, spawnX - 6, groundY - 1, 52); // Treasure Chest
+    setTile(fg, width, height, spawnX + 6, groundY - 1, 56); // Weather Machine
     setTile(fg, width, height, spawnX, groundY - 6, 12);
-    setTile(fg, width, height, spawnX, groundY - 7, 55); // Legendary BGL trophy!
+    setTile(fg, width, height, spawnX, groundY - 7, 7188); // Legendary BGL trophy!
     setTile(fg, width, height, spawnX - 1, groundY - 7, 54);
     setTile(fg, width, height, spawnX + 1, groundY - 7, 54);
     setTile(fg, width, height, 12, groundY - 1, 57); // Warp Portal

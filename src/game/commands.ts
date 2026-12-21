@@ -12,7 +12,7 @@ import {
   ROLE_META,
 } from './roles';
 import { sanitizeWorldName } from './worldGen';
-import type { EmoteId, Role, WorldTheme } from './types';
+import type { EmoteId, Role, SupporterTier, WorldTheme } from './types';
 
 export interface EmoteDefinition {
   id: EmoteId;
@@ -113,8 +113,12 @@ export type CommandEffect =
   | { type: 'nuke_world' }
   | { type: 'inspect_world' }
   | { type: 'heal' }
+  | { type: 'kill_self' }
+  | { type: 'equip_rod' }
+  | { type: 'give_gear'; targetId: string | 'all' }
+  | { type: 'set_supporter'; tier: SupporterTier }
   | { type: 'kickall' }
-  | { type: 'open_modal'; modal: 'inventory' | 'shop' | 'assets' | 'worlds' | 'security' };
+  | { type: 'open_modal'; modal: 'inventory' | 'shop' | 'avatar' | 'assets' | 'worlds' | 'security' };
 
 export interface CommandResult {
   ok: boolean;
@@ -134,6 +138,8 @@ export interface CommandHelpEntry {
 export const COMMAND_LIST: readonly CommandHelpEntry[] = [
   // Player
   { usage: '/help [mod|emote|admin]', minRole: 'player', category: 'player', description: 'Tampilkan daftar command sesuai role atau kategori.' },
+  { usage: '/fish', minRole: 'player', category: 'player', description: 'Aktifkan pancingan [R] untuk memancing di blok Air (#36).' },
+  { usage: '/kill | /die', minRole: 'player', category: 'player', description: 'Respawn dramatis di Main Door (reset HP).' },
   { usage: '/emotes', minRole: 'player', category: 'emote', description: 'Lihat semua 21 command emote animasi Growtopia.' },
   { usage: '/smile | /laugh | /dance | /wave', minRole: 'player', category: 'emote', description: 'Emote senang, tertawa, joget, atau sapa.' },
   { usage: '/love | /cry | /mad | /furious', minRole: 'player', category: 'emote', description: 'Emote hati, menangis, marah, atau murka.' },
@@ -141,7 +147,7 @@ export const COMMAND_LIST: readonly CommandHelpEntry[] = [
   { usage: '/yes | /no | /wink | /troll | /fp | /shrug | /omg | /kiss', minRole: 'player', category: 'emote', description: 'Ekspresi wajah & gestur cepat ala Growtopia.' },
   { usage: '/world <NAMA>', minRole: 'player', category: 'player', description: 'Pindah world (START, FARM, TRADE, SKY, BUYWL, CAVE, dll).' },
   { usage: '/spawn', minRole: 'player', category: 'player', description: 'Kembali ke Main Door world saat ini.' },
-  { usage: '/find <nama/id>', minRole: 'player', category: 'player', description: 'Cari blok atau seed dari katalog 288 item.' },
+  { usage: '/find <nama/id>', minRole: 'player', category: 'player', description: `Cari blok, seed blok (ganjil +1), atau seed gear dari ${ALL_ITEMS.length.toLocaleString('id-ID')} item (${ALL_BLOCKS.length.toLocaleString('id-ID')} blok + ${ALL_SEEDS.length.toLocaleString('id-ID')} seed).` },
   { usage: '/recipe <item>', minRole: 'player', category: 'player', description: 'Lihat resep splice untuk membuat blok tertentu.' },
   { usage: '/drop <item> [jumlah]', minRole: 'player', category: 'player', description: 'Jatuhkan item melayang di depan avatar.' },
   { usage: '/trash <item> [jumlah]', minRole: 'player', category: 'player', description: 'Buang item dari backpack secara permanen.' },
@@ -187,6 +193,7 @@ export const COMMAND_LIST: readonly CommandHelpEntry[] = [
   { usage: '/setspawn', minRole: 'admin', category: 'admin', description: 'Pindahkan titik respawn ke posisi kakimu sekarang.' },
   { usage: '/heal', minRole: 'admin', category: 'admin', description: 'Hapus freeze, mute, curse, dan reset efek luka.' },
   { usage: '/setrole <user> <role>', minRole: 'admin', category: 'admin', description: 'Ubah role akun (owner, admin, moderator, vip, player).' },
+  { usage: '/setsupporter <none|supporter|super>', minRole: 'admin', category: 'admin', description: 'Atur tier Supporter / Super Supporter (Trash Gems & Big Nickname).' },
   { usage: '/clearworld', minRole: 'admin', category: 'admin', description: 'Reset isi atas tanah world menjadi datar bersih.' },
   // Owner
   { usage: '/servermsg <pesan>', minRole: 'owner', category: 'owner', description: 'Kirim pengumuman emas global dari Owner server.' },
@@ -351,8 +358,8 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       const rolled = Math.floor(Math.random() * max) + 1;
       return {
         ok: true,
-        lines: [`🎲 ${ctx.actorName} melempar dadu (1–${max}) → hasil: ${rolled}!`],
-        effect: { type: 'emote', emote: 'cheer', speech: `🎲 ${rolled}/${max}` },
+        lines: [`[DICE] ${ctx.actorName} melempar dadu (1-${max}) -> hasil: ${rolled}!`],
+        effect: { type: 'emote', emote: 'cheer', speech: `DICE ${rolled}/${max}` },
       };
     }
 
@@ -361,8 +368,8 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       const side = Math.random() < 0.5 ? 'ANGKA (Heads)' : 'GAMBAR (Tails)';
       return {
         ok: true,
-        lines: [`🪙 ${ctx.actorName} melempar koin → ${side}!`],
-        effect: { type: 'emote', emote: 'smile', speech: `🪙 ${side.split(' ')[0]}` },
+        lines: [`[COIN] ${ctx.actorName} melempar koin -> ${side}!`],
+        effect: { type: 'emote', emote: 'smile', speech: `COIN: ${side.split(' ')[0]}` },
       };
     }
 
@@ -376,7 +383,15 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
           effect: { type: 'none' },
         };
       }
-      const q = restText.toLowerCase();
+      const rawQ = restText.toLowerCase().trim();
+      const aliasMap: Record<string, string> = {
+        bgl: 'blue_gem_lock',
+        dl: 'diamond_lock',
+        wl: 'world_lock',
+        mag: 'magplant_5000',
+        magplant: 'magplant_5000',
+      };
+      const q = aliasMap[rawQ] ?? rawQ;
       const matches = ALL_ITEMS.filter(
         (b) =>
           String(b.id) === q ||
@@ -504,6 +519,54 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
         lines: ['Teleport ke Main Door.'],
         effect: { type: 'spawn' },
       };
+
+    case 'kill':
+    case 'die':
+      return {
+        ok: true,
+        lines: ['[RESPAWN] Kamu memilih respawn paksa di Main Door...'],
+        effect: { type: 'kill_self' },
+      };
+
+    case 'fish':
+    case 'mancing':
+    case 'rod':
+      return {
+        ok: true,
+        lines: ['[ROD] Pancingan [R] diaktifkan! Arahkan & klik blok Air (#36), lalu tarik saat muncul "! TARIK !".'],
+        effect: { type: 'equip_rod' },
+      };
+
+    case 'gear':
+    case 'wardrobe':
+    case 'eq':
+      return {
+        ok: true,
+        lines: ['[GEAR] Membuka Wardrobe & Gear (Rod, Senjata, Baju, Sepatu, Topi, Rambut, Wing, Ances).'],
+        effect: { type: 'open_modal', modal: 'avatar' },
+      };
+
+    case 'givegear': {
+      if (!canGiveItems(ctx.role)) {
+        return {
+          ok: false,
+          lines: ['Hanya Admin / Owner yang bisa menggunakan /givegear.'],
+          effect: { type: 'none' },
+        };
+      }
+      const targetId = (args[0] || 'all').trim().toLowerCase();
+      return {
+        ok: true,
+        lines: [
+          targetId === 'all'
+            ? '[DEV] Membuka SEMUA item Gear & Ances!'
+            : `[DEV] Membuka gear: ${targetId}...`,
+        ],
+        effect: { type: 'give_gear', targetId },
+        auditAction: 'CMD_GIVEGEAR',
+        auditDetail: `givegear ${targetId}`,
+      };
+    }
 
     case 'world':
     case 'warp':
@@ -818,7 +881,7 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       const isFreeze = cmd === 'freeze';
       return {
         ok: true,
-        lines: [isFreeze ? `❄️ ${target} dibekukan oleh ${ctx.actorName}.` : `🔥 ${target} dicairkan kembali.`],
+        lines: [isFreeze ? `[FREEZE] ${target} dibekukan oleh ${ctx.actorName}.` : `[UNFREEZE] ${target} dicairkan kembali.`],
         effect: { type: 'mod_action', action: isFreeze ? 'freeze' : 'unfreeze', target },
         auditAction: isFreeze ? 'CMD_FREEZE' : 'CMD_UNFREEZE',
         auditDetail: `${cmd} ${target}`,
@@ -837,7 +900,7 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       const isCurse = cmd === 'curse';
       return {
         ok: true,
-        lines: [isCurse ? `😈 ${target} terkena Curse dari ${ctx.actorName}!` : `✨ Kutukan ${target} telah dicabut.`],
+        lines: [isCurse ? `[CURSE] ${target} terkena Curse dari ${ctx.actorName}!` : `[UNCURSE] Kutukan ${target} telah dicabut.`],
         effect: { type: 'mod_action', action: isCurse ? 'curse' : 'uncurse', target },
         auditAction: isCurse ? 'CMD_CURSE' : 'CMD_UNCURSE',
         auditDetail: `${cmd} ${target}`,
@@ -886,7 +949,7 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       }
       return {
         ok: true,
-        lines: [`☢️ World ${ctx.worldName} di-NUKE (dikunci darurat & respawn) oleh ${ctx.actorName}!`],
+        lines: [`[NUKE] World ${ctx.worldName} di-NUKE (dikunci darurat & respawn) oleh ${ctx.actorName}!`],
         effect: { type: 'nuke_world' },
         auditAction: 'CMD_NUKE',
         auditDetail: `Nuke darurat world ${ctx.worldName}`,
@@ -1152,6 +1215,52 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       };
     }
 
+    case 'setsupporter':
+    case 'supporter': {
+      if (!canGiveItems(ctx.role)) {
+        return {
+          ok: false,
+          lines: ['Akses ditolak: /setsupporter hanya untuk Admin atau Owner.'],
+          effect: { type: 'none' },
+        };
+      }
+      const rawTier = (args[0] || '').trim().toLowerCase();
+      let resolved: SupporterTier | null = null;
+      if (rawTier === 'none' || rawTier === 'off' || rawTier === 'normal' || rawTier === '0') {
+        resolved = 'none';
+      } else if (rawTier === 'supporter' || rawTier === 'sup' || rawTier === '1') {
+        resolved = 'supporter';
+      } else if (
+        rawTier === 'super' ||
+        rawTier === 'super_supporter' ||
+        rawTier === 'supersupporter' ||
+        rawTier === 'ss' ||
+        rawTier === '2'
+      ) {
+        resolved = 'super_supporter';
+      }
+      if (!resolved) {
+        return {
+          ok: false,
+          lines: ['Format: /setsupporter <none|supporter|super>'],
+          effect: { type: 'none' },
+        };
+      }
+      const label =
+        resolved === 'super_supporter'
+          ? 'SUPER SUPPORTER [SS] (Big Nickname + Trash 50% Gems)'
+          : resolved === 'supporter'
+            ? 'SUPPORTER [SUP] (Trash 25% Gems)'
+            : 'REGULAR (Trash 0 Gems)';
+      return {
+        ok: true,
+        lines: [`Status tier diubah menjadi: ${label}`],
+        effect: { type: 'set_supporter', tier: resolved },
+        auditAction: 'CMD_SETSUPPORTER',
+        auditDetail: `Set supporter tier -> ${resolved}`,
+      };
+    }
+
     case 'clearworld':
     case 'clear': {
       if (!canClearWorld(ctx.role)) {
@@ -1177,7 +1286,7 @@ export function parseAndExecuteCommand(rawInput: string, ctx: CommandContext): C
       }
       return {
         ok: true,
-        lines: [`👑 [SERVER OWNER] ${ctx.actorName}: ${restText}`],
+        lines: [`[SERVER OWNER] ${ctx.actorName}: ${restText}`],
         effect: { type: 'broadcast', scope: 'server', text: restText },
         auditAction: 'CMD_SERVERMSG',
         auditDetail: restText.slice(0, 80),

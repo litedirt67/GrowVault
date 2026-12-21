@@ -109,7 +109,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'blockId', 'folder', 'count', 'updatedAt']) &&
         data.keys().hasOnly(['ownerId', 'blockId', 'folder', 'count', 'updatedAt']) &&
         data.ownerId is string && data.ownerId == playerId && isValidId(data.ownerId) &&
-        data.blockId is int && data.blockId >= 1 && data.blockId <= 9999 &&
+        data.blockId is int && data.blockId >= 1 && data.blockId <= 16000 &&
         data.folder in ['terrain', 'buildings', 'locks', 'nature', 'backgrounds'] &&
         data.count is int && data.count >= 1 && data.count <= 9999 &&
         data.updatedAt is timestamp;

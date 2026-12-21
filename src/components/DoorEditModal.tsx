@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DoorOpen, X } from 'lucide-react';
+import { Check, DoorOpen, X } from 'lucide-react';
 import { getBlock } from '../assets/blocks/index';
 import type { DoorConfig } from '../game/doors';
 import { BlockIcon } from './BlockIcon';
@@ -41,22 +41,22 @@ export function DoorEditModal({ door, blockId, canEdit, onSave, onClose }: DoorE
     >
       <form
         onSubmit={handleSubmit}
-        className="gt-dialog w-full max-w-md rounded-xl overflow-hidden flex flex-col"
+        className="gt-dialog w-full max-w-md rounded-lg overflow-hidden flex flex-col"
       >
-        <div className="px-4 py-3 border-b-2 border-[#071924] bg-[rgba(12,48,68,0.65)] flex items-center justify-between gap-3">
+        <div className="gt-header px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 gt-slot rounded-lg flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 gt-slot rounded-md flex items-center justify-center shrink-0">
               <BlockIcon blockId={blockId} size={28} />
             </div>
             <div className="min-w-0">
               <h2
                 id="door-edit-title"
-                className="font-display font-extrabold text-base text-[#FEF08A] gv-text-stroke truncate"
+                className="font-display font-black text-base text-[#FFE66D] gt-title-stroke truncate"
               >
                 Edit {def?.name ?? 'Door'}
               </h2>
-              <p className="text-[11px] text-[#CFF4FF] font-mono-num">
-                Blok pintu 1×1 · ({door.tx},{door.ty})
+              <p className="text-[11px] text-[#CFF4FF] font-mono-num gv-text-stroke">
+                Blok pintu 1x1 · ({door.tx},{door.ty})
               </p>
             </div>
           </div>
@@ -64,9 +64,9 @@ export function DoorEditModal({ door, blockId, canEdit, onSave, onClose }: DoorE
             type="button"
             onClick={onClose}
             aria-label="Tutup Edit Door"
-            className="gt-btn-cyan w-8 h-8 rounded-md flex items-center justify-center cursor-pointer shrink-0"
+            className="gt-btn-red w-8 h-8 rounded flex items-center justify-center cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 stroke-[3]" />
           </button>
         </div>
 
@@ -137,7 +137,7 @@ export function DoorEditModal({ door, blockId, canEdit, onSave, onClose }: DoorE
                     setDestination(w);
                     if (!label) setLabel(w);
                   }}
-                  className="px-2 py-1 rounded bg-[#0E394E] hover:bg-[#195775] border border-[#7CE2F7]/50 text-[10px] font-mono-num font-bold text-[#D9F7FF] cursor-pointer"
+                  className="gt-slot px-2.5 py-1 rounded text-[10px] font-mono-num font-extrabold text-[#FFE66D] cursor-pointer hover:brightness-110"
                 >
                   {w}
                 </button>
@@ -145,19 +145,25 @@ export function DoorEditModal({ door, blockId, canEdit, onSave, onClose }: DoorE
             </div>
           )}
 
-          <label className="gt-subpanel rounded-lg px-3 py-2 flex items-center justify-between gap-2 cursor-pointer">
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => setIsPublic((v) => !v)}
+            className="w-full gt-subpanel rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed hover:brightness-105"
+          >
             <span className="font-bold text-white flex items-center gap-1.5">
               <DoorOpen className="w-3.5 h-3.5 text-[#7CE2F7]" />
               Is open to public (Semua boleh masuk)
             </span>
-            <input
-              type="checkbox"
-              checked={isPublic}
-              disabled={!canEdit}
-              onChange={(e) => setIsPublic(e.target.checked)}
-              className="w-4 h-4 accent-[#34D399] cursor-pointer"
-            />
-          </label>
+            <span
+              className={`w-6 h-6 rounded border-2 border-[#071B27] flex items-center justify-center shrink-0 ${
+                isPublic ? 'gt-btn-green' : 'bg-[#082230] shadow-[inset_0_2px_0_rgba(0,0,0,0.45)]'
+              }`}
+              aria-hidden="true"
+            >
+              {isPublic && <Check className="w-3.5 h-3.5 stroke-[3.2]" />}
+            </span>
+          </button>
         </div>
 
         <div className="px-4 py-3 border-t-2 border-[#071924] bg-[rgba(10,36,52,0.7)] flex items-center justify-end gap-2">

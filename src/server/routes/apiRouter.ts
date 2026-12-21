@@ -15,6 +15,8 @@ import {
   type ServerRole,
   type StoredAccount,
 } from '../store/accountStore.ts';
+import { privateServerHub } from '../realtime/privateServer.ts';
+import { buildDownloadableAsset } from './downloads.ts';
 
 interface AuthenticatedRequest extends Request {
   account?: StoredAccount;
@@ -590,6 +592,118 @@ export function createApiRouter() {
     }
     const entry = store.appendAudit(req.account!.username, req.account!.role, action, detail);
     res.status(201).json({ entry });
+  });
+
+  // Private Server Registry & Live Room API
+  router.get('/private-servers', (_req, res) => {
+    res.json({
+      servers: privateServerHub.listSummaries(),
+      timestamp: Date.now(),
+    });
+  });
+
+  router.post('/private-servers', writeLimiter.middleware(), (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const result = privateServerHub.createRoom({
+        code: typeof body.code === 'string' ? body.code : undefined,
+        name: typeof body.name === 'string' ? body.name : undefined,
+        hostName: typeof body.hostName === 'string' ? body.hostName : undefined,
+        passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
+        settings: body.settings && typeof body.settings === 'object' ? body.settings : undefined,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'ROOM_EXISTS') {
+        res.status(409).json({ error: 'Kode private server sudah digunakan. Pilih kode lain.' });
+        return;
+      }
+      if (msg === 'ROOM_LIMIT') {
+        res.status(429).json({ error: 'Batas jumlah private server aktif sudah penuh.' });
+        return;
+      }
+      res.status(400).json({ error: 'Gagal membuat private server.' });
+    }
+  });
+
+  router.patch('/private-servers/:code', writeLimiter.middleware(), (req, res) => {
+    try {
+      const hostSecret =
+        typeof req.headers['x-host-secret'] === 'string'
+          ? req.headers['x-host-secret']
+          : typeof req.body?.hostSecret === 'string'
+          ? req.body.hostSecret
+          : undefined;
+      const updated = privateServerHub.updateRoom(String(req.params.code), hostSecret, {
+        name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+        settings: req.body?.settings && typeof req.body.settings === 'object' ? req.body.settings : undefined,
+      });
+      res.json({ server: updated });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'NOT_FOUND') {
+        res.status(404).json({ error: 'Private server tidak ditemukan.' });
+        return;
+      }
+      if (msg === 'FORBIDDEN') {
+        res.status(403).json({ error: 'Hanya host pembuat server yang dapat mengubah pengaturan.' });
+        return;
+      }
+      res.status(400).json({ error: 'Gagal memperbarui private server.' });
+    }
+  });
+
+  router.delete('/private-servers/:code', writeLimiter.middleware(), (req, res) => {
+    try {
+      const hostSecret =
+        typeof req.headers['x-host-secret'] === 'string'
+          ? req.headers['x-host-secret']
+          : typeof req.query.hostSecret === 'string'
+          ? req.query.hostSecret
+          : undefined;
+      privateServerHub.deleteRoom(String(req.params.code), hostSecret);
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'NOT_FOUND') {
+        res.status(404).json({ error: 'Private server tidak ditemukan.' });
+        return;
+      }
+      if (msg === 'FORBIDDEN') {
+        res.status(403).json({ error: 'Hanya host pembuat server yang dapat menutup server.' });
+        return;
+      }
+      res.status(400).json({ error: 'Gagal menutup private server.' });
+    }
+  });
+
+  // Downloadable Web App Launchers & Standalone Private Server Package
+  router.get('/download/:target', (req, res) => {
+    const protocol = req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol || 'http';
+    const host = String(req.headers.host || 'localhost:3000');
+    const originUrl = `${protocol}://${host}`;
+    const q = req.query;
+    const asset = buildDownloadableAsset({
+      target: String(req.params.target || ''),
+      originUrl,
+      serverCode: typeof q.code === 'string' ? q.code : undefined,
+      serverName: typeof q.name === 'string' ? q.name : undefined,
+      motd: typeof q.motd === 'string' ? q.motd : undefined,
+      gemMultiplier: q.gems !== undefined ? Number(q.gems) : undefined,
+      speedMultiplier: q.speed !== undefined ? Number(q.speed) : undefined,
+      maxPlayers: q.maxPlayers !== undefined ? Number(q.maxPlayers) : undefined,
+      freeBuild: q.freeBuild === undefined ? true : q.freeBuild !== 'false',
+      botCount: q.bots !== undefined ? Number(q.bots) : undefined,
+    });
+    if (!asset) {
+      res.status(404).json({ error: 'File unduhan tidak ditemukan.' });
+      return;
+    }
+    res.setHeader('Content-Type', asset.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${asset.filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(asset.body);
   });
 
   // Catch-all for unknown /api routes

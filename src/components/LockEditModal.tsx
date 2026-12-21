@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, Plus, RefreshCw, Trash2, Users, X } from 'lucide-react';
+import { Check, Lock, Plus, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { getBlock } from '../assets/blocks/index';
 import {
   getLockTileBudget,
@@ -60,21 +60,21 @@ export function LockEditModal({ lock, canEdit, onSave, onClose }: LockEditModalP
       aria-modal="true"
       aria-labelledby="lock-edit-title"
     >
-      <div className="gt-dialog w-full max-w-md rounded-xl overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="px-4 py-3 border-b-2 border-[#071924] bg-[rgba(12,48,68,0.65)] flex items-center justify-between gap-3">
+      <div className="gt-dialog w-full max-w-md rounded-lg overflow-hidden flex flex-col">
+        {/* Classic Growtopia Header */}
+        <div className="gt-header px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 gt-slot rounded-lg flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 gt-slot rounded-md flex items-center justify-center shrink-0">
               <BlockIcon blockId={lock.blockId} size={28} />
             </div>
             <div className="min-w-0">
               <h2
                 id="lock-edit-title"
-                className="font-display font-extrabold text-base text-[#FEF08A] gv-text-stroke truncate"
+                className="font-display font-black text-base text-[#FFE66D] gt-title-stroke truncate"
               >
                 Edit {def?.name ?? 'Lock'}
               </h2>
-              <p className="text-[11px] text-[#CFF4FF] font-mono-num truncate">
+              <p className="text-[11px] text-[#CFF4FF] font-mono-num gv-text-stroke truncate">
                 Pemilik: {lock.ownerName} · ({lock.tx},{lock.ty})
               </p>
             </div>
@@ -83,9 +83,9 @@ export function LockEditModal({ lock, canEdit, onSave, onClose }: LockEditModalP
             type="button"
             onClick={onClose}
             aria-label="Tutup Edit Lock"
-            className="gt-btn-cyan w-8 h-8 rounded-md flex items-center justify-center cursor-pointer shrink-0"
+            className="gt-btn-red w-8 h-8 rounded flex items-center justify-center cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 stroke-[3]" />
           </button>
         </div>
 
@@ -106,40 +106,54 @@ export function LockEditModal({ lock, canEdit, onSave, onClose }: LockEditModalP
             </span>
           </div>
 
-          {/* Toggles */}
+          {/* Classic Growtopia Square Checkboxes */}
           <div className="space-y-2">
-            <label className="gt-subpanel rounded-lg px-3 py-2 flex items-center justify-between gap-2 cursor-pointer">
+            <button
+              type="button"
+              disabled={!canEdit}
+              onClick={() => setIsPublic((v) => !v)}
+              className="w-full gt-subpanel rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed hover:brightness-105"
+            >
               <div>
                 <div className="font-bold text-white">Allow anyone to build (Public)</div>
                 <div className="text-[10px] text-[#A8DCF0]">
                   Jika aktif, semua pemain boleh break/place di area lock ini.
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={isPublic}
-                disabled={!canEdit}
-                onChange={(e) => setIsPublic(e.target.checked)}
-                className="w-4 h-4 accent-[#F5B82E] cursor-pointer"
-              />
-            </label>
+              <span
+                className={`w-6 h-6 rounded border-2 border-[#071B27] flex items-center justify-center shrink-0 ${
+                  isPublic ? 'gt-btn-green' : 'bg-[#082230] shadow-[inset_0_2px_0_rgba(0,0,0,0.45)]'
+                }`}
+                aria-hidden="true"
+              >
+                {isPublic && <Check className="w-3.5 h-3.5 stroke-[3.2]" />}
+              </span>
+            </button>
 
             {isArea && (
-              <label className="gt-subpanel rounded-lg px-3 py-2 flex items-center justify-between gap-2 cursor-pointer">
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => setIgnoreEmptyAir((v) => !v)}
+                className="w-full gt-subpanel rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed hover:brightness-105"
+              >
                 <div>
                   <div className="font-bold text-white">Ignore empty air</div>
                   <div className="text-[10px] text-[#A8DCF0]">
                     Hemat kuota tile — hanya mengunci blok padat/wallpaper.
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={ignoreEmptyAir}
-                  disabled={!canEdit}
-                  onChange={(e) => setIgnoreEmptyAir(e.target.checked)}
-                  className="w-4 h-4 accent-[#34D399] cursor-pointer"
-                />
-              </label>
+                <span
+                  className={`w-6 h-6 rounded border-2 border-[#071B27] flex items-center justify-center shrink-0 ${
+                    ignoreEmptyAir
+                      ? 'gt-btn-green'
+                      : 'bg-[#082230] shadow-[inset_0_2px_0_rgba(0,0,0,0.45)]'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {ignoreEmptyAir && <Check className="w-3.5 h-3.5 stroke-[3.2]" />}
+                </span>
+              </button>
             )}
           </div>
 

@@ -81,6 +81,8 @@ interface SecurityTelemetry {
 }
 
 interface AuthSecurityModalProps {
+  initialTab?: ModalTab;
+  initialAuthMode?: 'login' | 'register';
   activeRole: Role;
   authStatus: AuthServerStatus | null;
   vaultToken: string | null;
@@ -98,6 +100,8 @@ interface AuthSecurityModalProps {
 type ModalTab = 'auth' | 'security' | 'roles' | 'termux';
 
 export function AuthSecurityModal({
+  initialTab = 'auth',
+  initialAuthMode = 'login',
   activeRole,
   authStatus,
   vaultToken,
@@ -111,8 +115,8 @@ export function AuthSecurityModal({
   onGoogleSignOut,
   onNotify,
 }: AuthSecurityModalProps) {
-  const [tab, setTab] = useState<ModalTab>('auth');
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [tab, setTab] = useState<ModalTab>(initialTab);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>(initialAuthMode);
   const [username, setUsername] = useState(
     authStatus && !authStatus.ownerClaimed ? authStatus.suggestedOwnerUsername || 'raihanvgt' : ''
   );
@@ -466,17 +470,31 @@ export function AuthSecurityModal({
 
   const githubCmd = `git init
 git add .
-git commit -m "Initial GrowVault sandbox + Firebase + security"
+git commit -m "Update GrowVault V3.7 wearables + action menu + Termux open world"
 git branch -M main
-git remote add origin https://github.com/USERNAME/growvault.git
+git remote add origin https://github.com/litedirt67/GrowVault.git
 git push -u origin main`;
 
   const termuxCmd = `pkg update && pkg upgrade -y
 pkg install nodejs-lts git -y
-git clone https://github.com/USERNAME/growvault.git
-cd growvault
-# Satu perintah otomatis (membuat .env aman, build, dan jalankan server V2):
+git clone https://github.com/litedirt67/GrowVault.git
+cd GrowVault
+# Tahan agar HP tidak tidur saat server jalan:
+termux-wake-lock
+# Jalankan otomatis (membuat .env aman, build, & tampilkan IP LAN Wi-Fi):
 bash termux-start.sh`;
+
+  const termuxPublicCmd = `# Mode Open World PUBLIK (teman beda kota/jaringan bisa join, GRATIS!):
+pkg install cloudflared tmux -y
+
+# 1. Jalankan server + tunnel langsung dalam 1 perintah:
+bash termux-start.sh --public
+
+# --- ATAU jalankan di background (tmux) agar tetap hidup ---
+tmux new -s growvault "bash termux-start.sh"
+# Tekan Ctrl+B lalu D untuk minimize, lalu buka tunnel publik:
+cloudflared tunnel --url http://localhost:3000
+# Bagikan link https://xxxx.trycloudflare.com ke temanmu!`;
 
   return (
     <div
@@ -485,21 +503,21 @@ bash termux-start.sh`;
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="gt-dialog w-full max-w-3xl max-h-[90vh] rounded-xl flex flex-col overflow-hidden">
+      <div className="gt-dialog w-full max-w-3xl max-h-[90vh] rounded-lg flex flex-col overflow-hidden">
         {/* Iconic Growtopia Sky-Blue Dialog Header */}
-        <div className="px-4 sm:px-5 py-3 border-b-2 border-[#071924] flex items-center justify-between gap-3 bg-[rgba(12,48,68,0.72)]">
+        <div className="gt-header px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg gt-btn-orange flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded gt-btn-orange flex items-center justify-center shrink-0">
               <KeyRound className="w-5 h-5 text-[#261200]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2
                 id="auth-modal-title"
-                className="font-display font-extrabold text-base sm:text-xl text-[#FEF08A] gv-text-stroke truncate"
+                className="font-display font-black text-base sm:text-xl text-[#FFE66D] gt-title-stroke truncate"
               >
                 Log On to GrowVault
               </h2>
-              <p className="text-[11px] text-[#CFF4FF] truncate">
+              <p className="text-[11px] text-[#CFF4FF] gv-text-stroke truncate">
                 GrowID scrypt-v1 · Anti Brute Force · Rate Limit · Firebase Sync
                 {lastRateLimitHeader ? ` · Kuota API ${lastRateLimitHeader}` : ''}
               </p>
@@ -509,19 +527,19 @@ bash termux-start.sh`;
             type="button"
             onClick={onClose}
             aria-label="Tutup panel keamanan"
-            className="gt-btn-cyan w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+            className="gt-btn-red w-8 h-8 rounded flex items-center justify-center cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 stroke-[3]" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="px-4 sm:px-5 py-2 border-b-2 border-[#071924] bg-[rgba(9,35,51,0.86)] flex items-center gap-1.5 overflow-x-auto">
+        {/* Classic Growtopia Beveled Navigation Tabs */}
+        <div className="px-4 sm:px-5 py-2 border-b-2 border-[#071B27] bg-[rgba(9,35,51,0.8)] flex items-center gap-1.5 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('auth')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              tab === 'auth' ? 'gt-btn-orange' : 'text-[#BEEBF8] hover:text-white hover:bg-[#164C68]'
+            className={`px-3 py-1.5 rounded text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'auth' ? 'gt-btn-orange' : 'gt-slot text-[#DDF6FF] hover:text-white'
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
@@ -530,8 +548,8 @@ bash termux-start.sh`;
           <button
             type="button"
             onClick={() => setTab('security')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              tab === 'security' ? 'gt-btn-orange' : 'text-[#BEEBF8] hover:text-white hover:bg-[#164C68]'
+            className={`px-3 py-1.5 rounded text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'security' ? 'gt-btn-orange' : 'gt-slot text-[#DDF6FF] hover:text-white'
             }`}
           >
             <ShieldAlert className="w-3.5 h-3.5" />
@@ -540,8 +558,8 @@ bash termux-start.sh`;
           <button
             type="button"
             onClick={() => setTab('roles')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              tab === 'roles' ? 'gt-btn-orange' : 'text-[#BEEBF8] hover:text-white hover:bg-[#164C68]'
+            className={`px-3 py-1.5 rounded text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'roles' ? 'gt-btn-orange' : 'gt-slot text-[#DDF6FF] hover:text-white'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -550,8 +568,8 @@ bash termux-start.sh`;
           <button
             type="button"
             onClick={() => setTab('termux')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              tab === 'termux' ? 'gt-btn-orange' : 'text-[#BEEBF8] hover:text-white hover:bg-[#164C68]'
+            className={`px-3 py-1.5 rounded text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tab === 'termux' ? 'gt-btn-orange' : 'gt-slot text-[#DDF6FF] hover:text-white'
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
@@ -1293,7 +1311,7 @@ bash termux-start.sh`;
               <div className="gv-surface-deep rounded-lg p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="font-display font-bold text-sm text-[#FFF3D1]">
-                    2. Jalankan di Termux (Android)
+                    2. Server Termux — Lokal &amp; Open World Wi-Fi / Hotspot (LAN)
                   </h3>
                   <button
                     type="button"
@@ -1307,8 +1325,30 @@ bash termux-start.sh`;
                 <pre className="bg-[#08131A] p-3 rounded border border-[#1B3A4B] font-mono-num text-[11px] text-[#A7F3D0] overflow-x-auto">
                   {termuxCmd}
                 </pre>
-                <p className="text-[#9EB7C5]">
-                  Lalu buka browser HP ke <span className="font-mono-num text-[#FDE68A]">http://localhost:3000</span>. Kontrol sentuh D-Pad muncul otomatis di layar HP!
+                <p className="text-[#9EB7C5] leading-relaxed">
+                  Server otomatis bind ke <span className="font-mono-num text-[#FDE68A]">0.0.0.0:3000</span>. HP kamu buka <span className="font-mono-num text-[#FDE68A]">http://localhost:3000</span>, sedangkan teman satu Wi-Fi/Hotspot cukup buka alamat <span className="font-mono-num text-[#6EE7B7]">http://192.168.x.x:3000</span> yang tampil otomatis di layar Termux!
+                </p>
+              </div>
+
+              <div className="gv-surface-deep rounded-lg p-4 space-y-2 border border-sky-400/35">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display font-bold text-sm text-[#7DD3FC]">
+                    3. Open World Publik Internet (Cloudflare Tunnel — Gratis)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => copySnippet('txpub', termuxPublicCmd)}
+                    className="text-[#7DD3FC] hover:text-white flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedId === 'txpub' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedId === 'txpub' ? 'Tersalin' : 'Salin'}</span>
+                  </button>
+                </div>
+                <pre className="bg-[#08131A] p-3 rounded border border-[#1B3A4B] font-mono-num text-[11px] text-[#BAE6FD] overflow-x-auto">
+                  {termuxPublicCmd}
+                </pre>
+                <p className="text-[#9EB7C5] leading-relaxed">
+                  Tanpa port-forwarding router! Semua world yang disimpan ke <strong className="text-[#FFF3D1]">Firebase Firestore</strong> langsung tersinkron real-time antar pemain. Jika memakai <em>Login Google</em> lewat domain tunnel baru, tambahkan domain tunnel di <span className="font-mono-num text-[#FDE68A]">Firebase Console → Authentication → Settings → Authorized domains</span> (atau gunakan <strong>Create GrowID / scrypt Vault</strong> yang langsung jalan di semua link!).
                 </p>
               </div>
             </div>

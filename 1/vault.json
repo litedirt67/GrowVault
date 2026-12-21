@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "ownerClaimed": true,
+  "accounts": [
+    {
+      "id": "env_owner",
+      "username": "iitedirt",
+      "displayName": "iitedirt",
+      "role": "owner",
+      "password": {
+        "algorithm": "scrypt-v1",
+        "salt": "d7d31ef22b5af9544a9d16a0d27fdc9d",
+        "hash": "747d46242e3c057d461c94c03a80bed807fd63b6d065d09acee0813084acd927c6a9e9f56d84e5449c6d618209e1ebf98bc207b335c9404fa14e7b5f9835fa7f",
+        "params": {
+          "N": 16384,
+          "r": 8,
+          "p": 1,
+          "keylen": 64
+        }
+      },
+      "tokenVersion": 1,
+      "exclusiveSingleSession": true,
+      "isBanned": false,
+      "createdAt": "2026-12-09T08:46:20.245Z",
+      "lastLoginAt": null
+    },
+    {
+      "id": "usr_e2f3377b8561d883",
+      "username": "litedirt",
+      "displayName": "Litedirt",
+      "role": "player",
+      "password": {
+        "algorithm": "scrypt-v1",
+        "salt": "2596b0607f5d18337baf33bc4aca770e",
+        "hash": "59f8ffd09b6aec43c1a0379896657e6d17b85330189a455749b63cc2314a0358b2883ff43746cced6f76977c71c61b6bd6dbd42953406180d4ccac23db140249",
+        "params": {
+          "N": 16384,
+          "r": 8,
+          "p": 1,
+          "keylen": 64
+        }
+      },
+      "tokenVersion": 1,
+      "exclusiveSingleSession": true,
+      "isBanned": false,
+      "createdAt": "2026-12-09T08:58:49.002Z",
+      "lastLoginAt": "2026-12-09T08:58:49.002Z"
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": "aud_9029612bd9f6",
+      "actor": "litedirt",
+      "role": "player",
+      "action": "LOGIN_FAILED",
+      "detail": "Login gagal (sisa 4 percobaan).",
+      "createdAt": "2026-12-09T08:58:36.987Z"
+    },
+    {
+      "id": "aud_5dc004c18183",
+      "actor": "litedirt",
+      "role": "player",
+      "action": "ACCOUNT_REGISTERED",
+      "detail": "Akun pemain baru terdaftar.",
+      "createdAt": "2026-12-09T08:58:49.067Z"
+    }
+  ],
+  "bannedIps": []
+}

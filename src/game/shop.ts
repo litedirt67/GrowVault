@@ -1,5 +1,124 @@
+import { getSeedIdForWearable } from '../assets/blocks/index';
+import type { BlockDefinition } from '../assets/blocks/terrain/terrainBlocks';
 import { addToBackpack, getItemCount, removeFromBackpack } from './inventory';
-import type { InventorySlot } from './types';
+import { getWearable, type WearableItem } from './wearables';
+import type { InventorySlot, SupporterTier } from './types';
+
+export interface SupporterTierMeta {
+  id: Exclude<SupporterTier, 'none'>;
+  name: string;
+  tag: string;
+  costGems: number;
+  trashRateLabel: string;
+  accentColor: string;
+  perks: readonly string[];
+}
+
+export const SUPPORTER_TIERS: readonly SupporterTierMeta[] = [
+  {
+    id: 'supporter',
+    name: 'Supporter',
+    tag: 'SUP',
+    costGems: 1500,
+    trashRateLabel: '25% Rarity (min 1 Gem/item)',
+    accentColor: '#38BDF8',
+    perks: [
+      'Trash item non-lock menghasilkan Gems (+25% rarity)',
+      'Badge [SUP] cyan eksklusif di chat & atas avatar',
+      'Upgrade ke Super Supporter cukup bayar selisih (2.500 Gems)',
+    ],
+  },
+  {
+    id: 'super_supporter',
+    name: 'Super Supporter',
+    tag: 'SS',
+    costGems: 4000,
+    trashRateLabel: '50% Rarity (min 2 Gem/item)',
+    accentColor: '#FDE047',
+    perks: [
+      'Nickname BESAR berkilau emas di atas karakter',
+      'Trash item non-lock dapat Gems 2x lipat (+50% rarity)',
+      'Badge [SS] emas eksklusif di chat & profil HUD',
+    ],
+  },
+];
+
+export function getSupporterUpgradeCost(
+  current: SupporterTier,
+  target: Exclude<SupporterTier, 'none'>
+): number | null {
+  if (current === 'super_supporter') return null;
+  if (target === 'supporter') {
+    return current === 'supporter' ? null : 1500;
+  }
+  return current === 'supporter' ? 2500 : 4000;
+}
+
+export function computeTrashGemRefund(
+  block: BlockDefinition | undefined,
+  amount: number,
+  tier: SupporterTier
+): number {
+  if (tier === 'none' || !block || block.isLock || !Number.isFinite(amount) || amount <= 0) {
+    return 0;
+  }
+  const qty = Math.floor(amount);
+  if (qty <= 0) return 0;
+  const rarity = Math.max(1, block.rarity || 1);
+  const perItem =
+    tier === 'super_supporter'
+      ? Math.max(2, Math.round(rarity * 0.5))
+      : Math.max(1, Math.round(rarity * 0.25));
+  return perItem * qty;
+}
+
+export function getGearSeedPrice(wearable: WearableItem): number {
+  if (wearable.costGems <= 0) return 45;
+  return Math.max(45, Math.round(wearable.costGems * 0.65));
+}
+
+export interface GearSeedPurchaseResult {
+  ok: boolean;
+  reason?: string;
+  gems: number;
+  backpack: InventorySlot[];
+  seedId?: number;
+  wearable?: WearableItem;
+  costGems?: number;
+}
+
+export function buyGearSeed(
+  wearableId: string,
+  currentGems: number,
+  backpack: InventorySlot[],
+  quantity = 1
+): GearSeedPurchaseResult {
+  const wearable = getWearable(wearableId);
+  const seedId = getSeedIdForWearable(wearableId);
+  if (!wearable || !seedId) {
+    return { ok: false, reason: 'Seed gear tidak ditemukan.', gems: currentGems, backpack };
+  }
+  const qty = Math.max(1, Math.min(200, Math.floor(quantity || 1)));
+  const unitPrice = getGearSeedPrice(wearable);
+  const totalCost = unitPrice * qty;
+  if (currentGems < totalCost) {
+    return {
+      ok: false,
+      reason: `Gems tidak cukup (butuh ${totalCost.toLocaleString('id-ID')}, saldo ${currentGems.toLocaleString('id-ID')}).`,
+      gems: currentGems,
+      backpack,
+    };
+  }
+  const nextBag = addToBackpack(backpack, seedId, qty).slots;
+  return {
+    ok: true,
+    gems: currentGems - totalCost,
+    backpack: nextBag,
+    seedId,
+    wearable,
+    costGems: totalCost,
+  };
+}
 
 export interface ShopItemGrant {
   blockId: number;
@@ -124,16 +243,28 @@ export const SHOP_OFFERS: readonly ShopOffer[] = [
   },
   {
     id: 'bfg_tech_pack',
-    name: 'Magplant & Lab Pack',
+    name: 'Magplant 5000 & Lab Pack',
     category: 'luxury',
     costGems: 420,
-    iconBlockId: 146,
-    description: 'Paket pro Growtopia: Magplant 5000, Science Station, Growscan 9000 & Donation Box.',
+    iconBlockId: 5638,
+    description: 'Paket BFG Growtopia: Magplant 5000 (#5638), Science Station, Growscan 9000 & Donation Box.',
     grants: [
-      { blockId: 146, count: 1 },
+      { blockId: 5638, count: 1 },
       { blockId: 142, count: 3 },
       { blockId: 149, count: 1 },
       { blockId: 144, count: 2 },
+    ],
+  },
+  {
+    id: 'gaut_farm_pack',
+    name: 'GAUT Farming Pack',
+    category: 'luxury',
+    costGems: 320,
+    iconBlockId: 147,
+    description: "Paket GAUT lengkap: Gaia's Beacon (#147 khusus Seed) & Unstable Tesseract (#148 khusus Block).",
+    grants: [
+      { blockId: 147, count: 1 },
+      { blockId: 148, count: 1 },
     ],
   },
   {
@@ -149,6 +280,251 @@ export const SHOP_OFFERS: readonly ShopOffer[] = [
       { blockId: 152, count: 8 },
       { blockId: 154, count: 2 },
     ],
+  },
+  {
+    id: 'harvest_tree_pack',
+    name: 'Harvest Orchard Pack',
+    category: 'packs',
+    costGems: 160,
+    iconBlockId: 1205,
+    description: 'Paket benih kebun V4.0: Pumpkin, Watermelon, Sunflower, Wheat & Golden Apple Seed.',
+    grants: [
+      { blockId: 1205, count: 6 },
+      { blockId: 1206, count: 6 },
+      { blockId: 1201, count: 8 },
+      { blockId: 1203, count: 10 },
+      { blockId: 1207, count: 2 },
+    ],
+  },
+  {
+    id: 'gem_ore_pack',
+    name: 'Crystal & Ore Miner Pack',
+    category: 'packs',
+    costGems: 220,
+    iconBlockId: 172,
+    description: 'Koleksi bijih farmable berkilau: Topaz, Ruby, Sapphire & Amethyst Ore + Glowrock.',
+    grants: [
+      { blockId: 171, count: 6 },
+      { blockId: 172, count: 5 },
+      { blockId: 173, count: 4 },
+      { blockId: 174, count: 3 },
+      { blockId: 176, count: 8 },
+    ],
+  },
+  {
+    id: 'home_deco_pack',
+    name: 'City & Home Deco Pack',
+    category: 'packs',
+    costGems: 185,
+    iconBlockId: 187,
+    description: 'Perabot klasik Growtopia: Toilet, Bathtub, Campfire, Oven, Arcade Machine & Disco Ball.',
+    grants: [
+      { blockId: 177, count: 2 },
+      { blockId: 178, count: 1 },
+      { blockId: 182, count: 3 },
+      { blockId: 184, count: 1 },
+      { blockId: 187, count: 2 },
+      { blockId: 191, count: 1 },
+    ],
+  },
+  {
+    id: 'dragon_royal_pack',
+    name: 'Royal Dragon Palace Pack',
+    category: 'luxury',
+    costGems: 480,
+    iconBlockId: 196,
+    description: 'Set istana sultan: Dragon Gate, Royal Throne, Golden Chandelier, Fountain & Starfruit Seed!',
+    grants: [
+      { blockId: 196, count: 2 },
+      { blockId: 193, count: 2 },
+      { blockId: 192, count: 2 },
+      { blockId: 195, count: 1 },
+      { blockId: 1208, count: 3 },
+    ],
+  },
+  {
+    id: 'ruby_lock_offer',
+    name: 'Ruby World Lock',
+    category: 'locks',
+    costGems: 320,
+    iconBlockId: 197,
+    description: 'Kunci world permata ruby merah menyala untuk melindungi seluruh world dengan gaya!',
+    grants: [{ blockId: 197, count: 1 }],
+  },
+  // V5.0 Classic Growtopia Store Packs
+  {
+    id: 'music_producer_pack',
+    name: 'Music World Producer Pack',
+    category: 'packs',
+    costGems: 210,
+    iconBlockId: 289,
+    description: 'Lengkap untuk bikin lagu! Jukebox, Drum Kit, Electric Guitar, Boombox & Note Blocks.',
+    grants: [
+      { blockId: 289, count: 1 },
+      { blockId: 290, count: 1 },
+      { blockId: 291, count: 1 },
+      { blockId: 288, count: 1 },
+      { blockId: 292, count: 6 },
+      { blockId: 293, count: 6 },
+      { blockId: 294, count: 6 },
+    ],
+  },
+  {
+    id: 'surgery_lab_pack',
+    name: 'Hospital & Surgery Pack',
+    category: 'luxury',
+    costGems: 360,
+    iconBlockId: 295,
+    description: 'Kit rumah sakit & lab Growtopia: Operating Table, Auto-Surgeon, Geiger Charger & Chemical Lab.',
+    grants: [
+      { blockId: 295, count: 2 },
+      { blockId: 296, count: 1 },
+      { blockId: 297, count: 2 },
+      { blockId: 298, count: 2 },
+    ],
+  },
+  {
+    id: 'city_street_pack',
+    name: 'City & Town Builder Pack',
+    category: 'packs',
+    costGems: 170,
+    iconBlockId: 271,
+    description: 'Bangun kota hidup: Street Lamp, Traffic Light, Fire Hydrant, Park Bench & Shingle Roofs.',
+    grants: [
+      { blockId: 271, count: 6 },
+      { blockId: 272, count: 2 },
+      { blockId: 273, count: 3 },
+      { blockId: 274, count: 4 },
+      { blockId: 263, count: 16 },
+      { blockId: 264, count: 16 },
+    ],
+  },
+  {
+    id: 'home_furniture_pack',
+    name: 'Cozy Home & Kitchen Pack',
+    category: 'packs',
+    costGems: 195,
+    iconBlockId: 276,
+    description: 'Isi rumah lengkap: Red Sofa, Royal Bed, Table, Bookshelf, Clock, Fridge, TV & Coffee Maker.',
+    grants: [
+      { blockId: 276, count: 2 },
+      { blockId: 277, count: 1 },
+      { blockId: 279, count: 2 },
+      { blockId: 280, count: 4 },
+      { blockId: 281, count: 1 },
+      { blockId: 284, count: 1 },
+      { blockId: 287, count: 1 },
+      { blockId: 286, count: 1 },
+    ],
+  },
+  {
+    id: 'parkour_race_pack',
+    name: 'Parkour & Steam Race Kit',
+    category: 'packs',
+    costGems: 205,
+    iconBlockId: 308,
+    description: 'Rancang arena parkour: Checkpoint Flag, Finish Line, Timer, Bumper Pad, Conveyor & Spikes.',
+    grants: [
+      { blockId: 308, count: 4 },
+      { blockId: 309, count: 2 },
+      { blockId: 310, count: 1 },
+      { blockId: 311, count: 6 },
+      { blockId: 314, count: 8 },
+      { blockId: 315, count: 8 },
+      { blockId: 313, count: 6 },
+    ],
+  },
+  {
+    id: 'pirate_treasure_pack',
+    name: 'Pirate Cove Adventure Pack',
+    category: 'luxury',
+    costGems: 340,
+    iconBlockId: 316,
+    description: 'Set bajak laut klasik: Pirate Cannon, Gold Treasure Pile, Oak Barrel, Crate & Hull BG.',
+    grants: [
+      { blockId: 316, count: 2 },
+      { blockId: 317, count: 4 },
+      { blockId: 318, count: 8 },
+      { blockId: 319, count: 8 },
+      { blockId: 381, count: 24 },
+      { blockId: 301, count: 2 },
+    ],
+  },
+  {
+    id: 'mega_seed_orchard',
+    name: 'Mega Fruit & Crop Seed Box',
+    category: 'packs',
+    costGems: 185,
+    iconBlockId: 1351,
+    description: 'Benih buah & farmable lebat: Pineapple, Strawberry, Grape, Ghost Pepper, Honeycomb & Shroom!',
+    grants: [
+      { blockId: 1351, count: 6 },
+      { blockId: 1347, count: 8 },
+      { blockId: 1353, count: 6 },
+      { blockId: 1367, count: 4 },
+      { blockId: 1362, count: 4 },
+      { blockId: 1364, count: 6 },
+    ],
+  },
+  {
+    id: 'stained_wallpaper_pack',
+    name: 'Cathedral & Galaxy BG Pack',
+    category: 'packs',
+    costGems: 165,
+    iconBlockId: 400,
+    description: 'Koleksi latar mewah: Stained Glass (Red/Blue/Gold), Starry Galaxy, Royal Tapestry & Sakura BG.',
+    grants: [
+      { blockId: 400, count: 12 },
+      { blockId: 401, count: 12 },
+      { blockId: 402, count: 12 },
+      { blockId: 386, count: 16 },
+      { blockId: 379, count: 16 },
+      { blockId: 384, count: 16 },
+    ],
+  },
+  {
+    id: 'super_ore_vault_pack',
+    name: 'Mythril & Uranium Ore Pack',
+    category: 'luxury',
+    costGems: 390,
+    iconBlockId: 245,
+    description: 'Bijih farmable langka: Silver, Platinum, Titanium, Mythril, Uranium, Opal & Void Stone!',
+    grants: [
+      { blockId: 242, count: 6 },
+      { blockId: 243, count: 5 },
+      { blockId: 244, count: 4 },
+      { blockId: 245, count: 4 },
+      { blockId: 247, count: 3 },
+      { blockId: 249, count: 3 },
+      { blockId: 254, count: 2 },
+    ],
+  },
+  {
+    id: 'crystal_lock_offer',
+    name: 'Crystal World Lock',
+    category: 'locks',
+    costGems: 450,
+    iconBlockId: 325,
+    description: 'World Lock kristal biru berkilau bening yang melindungi seluruh world!',
+    grants: [{ blockId: 325, count: 1 }],
+  },
+  {
+    id: 'obsidian_lock_offer',
+    name: 'Obsidian World Lock',
+    category: 'locks',
+    costGems: 620,
+    iconBlockId: 326,
+    description: 'World Lock obsidian gelap berinti ungu eksklusif kelas sultan.',
+    grants: [{ blockId: 326, count: 1 }],
+  },
+  {
+    id: 'golden_gem_lock_offer',
+    name: 'Golden Gem Lock (GGL)',
+    category: 'locks',
+    costGems: 1850,
+    iconBlockId: 327,
+    description: 'Puncak prestise sultan GrowVault! Golden Gem Lock berkilau emas legendaris.',
+    grants: [{ blockId: 327, count: 1 }],
   },
 ];
 
@@ -232,14 +608,14 @@ export function convertLockCurrency(
       return {
         ok: true,
         message: 'Berhasil menukar 100 Diamond Lock → 1 Blue Gem Lock (BGL)!',
-        backpack: addToBackpack(removed.slots, 55, 1).slots,
+        backpack: addToBackpack(removed.slots, 7188, 1).slots,
       };
     }
     case 'bgl_to_dl': {
-      if (getItemCount(backpack, 55) < 1) {
+      if (getItemCount(backpack, 7188) < 1) {
         return { ok: false, message: 'Butuh minimal 1 Blue Gem Lock untuk dipecah ke 100 Diamond Lock.', backpack };
       }
-      const removed = removeFromBackpack(backpack, 55, 1);
+      const removed = removeFromBackpack(backpack, 7188, 1);
       return {
         ok: true,
         message: 'Berhasil memecah 1 Blue Gem Lock → 100 Diamond Lock!',

@@ -41,11 +41,29 @@ Pastikan `.env` dan folder `data/` **tidak** ter-commit (sudah tercantum di `.gi
 ```bash
 git init
 git add .
-git commit -m "Initial GrowVault sandbox with Firebase and API security"
+git commit -m "GrowVault V3.7 sandbox with wearables, action menu & Termux open world"
 git branch -M main
-git remote add origin https://github.com/USERNAME/growvault.git
+git remote add origin https://github.com/litedirt67/GrowVault.git
 git push -u origin main
 ```
+
+**Official GitHub Repository**: `https://github.com/litedirt67/GrowVault`
+
+## Pembaruan V3.7
+
+- **41 Item Gear & Wearables (7 Slot Growtopia)**: Pakai langsung **Fishing Rod** (*Wooden, Golden, Mythic Astral*), **Senjata & Tool** (*Diamond Pickaxe, GrowSaber Emerald, Flame Katana, Thunder Wand, Celestial Scythe*), **Pakaian / Armor** (*Classic Tunic, Emerald Robe, Shadow Ninja Gi, Royal Golden Armor, Cosmic Nebula Coat*), **Sepatu** (*Leather Boots, Air Robinsons, Cyan Runners, Flame Greaves, Angelic Slippers*), **Topi / Helm** (*Straw Hat, Viking Helm, Wizard Hat, Cyber Visor, Devil Horns, Royal Crown*), **Rambut** (*Spiky, Messy Anime, Sakura Bob, Frost Punk, Flowing Gold, Inferno*), **Wing / Sayap** (*Angel, Golden, Emerald Halo, Demon Bat, Phoenix Flame, Crystal Dragon, Rainbow*), dan **Ances** (*Seed of Life, Totem of Wisdom, Lens of Riches, Tesseract*).
+- **Efek Dramatis Gear & Mancing**: Pilar cahaya vertikal saat mengenakan gear, shockwave ring bertingkat, screen flash, fanfare Web Audio per rarity, busur tebasan senjata saat memukul blok, jejak partikel sayap/sepatu/ances/rambut api, serta bonus stat nyata (*Fishing Luck, Break Power, +% Gems, Jump, Speed, HP Regen*).
+- **Growtopia Action Menu (`[ESC]` / `[P]`)**: Dialog sky-blue dengan tombol lengkap **Respawn**, **Options / Settings** (Suara, Minimap, Kontrol Sentuh `Auto/Aktif/Mati`, Efek Dramatis `Ringan/Normal/Maksimal`, Zoom Kamera), **Get a GrowID (Create GrowID)**, **Exit World**, dan **Back to Game (Close)** + pintasan *Simpan, Gear, Termux,* dan *Title*.
+- **Tab `Gear` di Inventory Tarik + Slash Command**: Ganti gear langsung dari tas tarik `[I]` → tab **Gear**, buka Wardrobe lengkap via `/gear` (`/wardrobe`), dan Dev/Admin dapat membuka semua item via `/givegear all`.
+- **Mode Open World Termux (LAN & Publik)**: `termux-start.sh` kini otomatis mengaktifkan `termux-wake-lock`, menampilkan IP LAN Wi-Fi/Hotspot, dan mendukung flag `--public` (Cloudflare Tunnel gratis).
+
+## Pembaruan V3.6
+
+- **Display Box & Mannequin Showcase**: Pajang, tukar, atau ambil item dari tas ke Display Box (`#19`) dan Mannequin (`#96`, `#145`) menggunakan Wrench `[E]`. Item melayang berkilau sesuai rarity di atas blok dan otomatis jatuh aman saat kotak dihancurkan.
+- **Sistem Mancing + Efek Dramatis per Rarity**: Aktifkan pancingan `[R]` (atau `/fish` / Tackle Box `#143`), lempar ke blok Air (`#36`), lalu tarik saat muncul `! TARIK !`. Fanfare audio, screen flash, shockwave ring, partikel, hitstop, dan banner tangkapan meningkat dramatis dari *Common → Uncommon → Rare → Epic → Legendary → Mythic*.
+- **Sistem HP, Mati & Respawn**: Pemain memiliki 100 HP (3 hati) yang berkurang saat terkena Lava (`#34`), Death Spikes (`#116`), atau jatuh ke jurang (juga tersedia `/kill`). Saat 0 HP, muncul efek kematian & hitung mundur respawn otomatis ke Main Door dengan perisai singkat.
+- **Inventory Tarik Bergaya Growtopia**: Pegangan tas `▲ Tas` mendukung geser/drag vertikal (setengah layar, layar penuh, atau tutup) dan 2× ketuk untuk langsung pakai item, lengkap dengan border & cahaya rarity.
+- **290 Blok & Seed + Proteksi Lock**: Seluruh 140 blok non-lock memiliki seed masing-masing, hanya Dev (`owner`/`admin`) & Mod yang bisa menghancurkan Bedrock/Main Door, dan hanya Dev yang bisa memasang banyak World Lock di satu world.
 
 ## Pembaruan V2
 
@@ -55,18 +73,44 @@ git push -u origin main
 - **Minimap & Backup RLE**: Minimap live sudut kanan (`[N]` / `/map`), Wrench interaktif (`[E]`), dan ekspor/impor backup `.gvworld.json` tervalidasi ketat.
 - **Keamanan V2**: Persistent **IP Ban/Unban** (anti self-lockout), cabut semua sesi darurat (`/kickall` & tombol panel `[K]`), meteran kekuatan password live, serta filter log audit.
 
-## Menjalankan di Termux (Android)
+## Menjalankan Server di Termux (Android) — Open World
+
+### A. Mode Lokal & Open World Wi-Fi / Hotspot (LAN)
 
 ```bash
 pkg update && pkg upgrade -y
 pkg install nodejs-lts git -y
 
-git clone https://github.com/USERNAME/growvault.git
-cd growvault
+git clone https://github.com/litedirt67/GrowVault.git
+cd GrowVault
+termux-wake-lock
 bash termux-start.sh
 ```
 
-Script `termux-start.sh` otomatis membuat `.env` aman (`chmod 600` + `SESSION_SECRET` acak), memasang dependensi, build produksi, dan menjalankan server di `http://localhost:3000`. Kontrol sentuh D-Pad muncul otomatis di layar ponsel.
+Server otomatis berjalan pada **`0.0.0.0:3000`**. Script `termux-start.sh` membuat `.env` aman (`chmod 600` + `SESSION_SECRET` acak), memasang dependensi, build produksi, dan mencetak dua alamat:
+- **HP sendiri**: `http://localhost:3000`
+- **Teman satu Wi-Fi / Hotspot**: `http://192.168.x.x:3000` (langsung tampil di terminal Termux!)
+
+### B. Mode Open World Publik Internet (Cloudflare Tunnel — Gratis, Tanpa Port-Forwarding)
+
+Agar teman di luar Wi-Fi / beda kota bisa ikut masuk:
+
+```bash
+pkg install cloudflared tmux -y
+
+# Cara 1: Otomatis dalam 1 perintah
+bash termux-start.sh --public
+
+# Cara 2: Pakai tmux di background agar tetap online saat Termux diminimize
+tmux new -s growvault "bash termux-start.sh"
+# Tekan Ctrl+B lalu D, kemudian jalankan:
+cloudflared tunnel --url http://localhost:3000
+```
+
+Salin link **`https://xxxx.trycloudflare.com`** yang muncul dan bagikan ke temanmu!
+- Semua world yang disimpan ke **Firebase Firestore** otomatis tersinkron real-time.
+- Untuk akun lintas jaringan langsung tanpa setting tambahan, gunakan **Create GrowID** (menu `[ESC]` → *Get a GrowID*). Jika ingin memakai **Login Google** pada domain tunnel baru, tambahkan domainnya di *Firebase Console → Authentication → Settings → Authorized domains*.
+- Kontrol sentuh D-Pad muncul otomatis di layar ponsel (bisa diubah di `[ESC]` → *Options / Settings*).
 
 ## Keamanan & Firebase Rules
 

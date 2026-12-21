@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createApiRouter } from './src/server/routes/apiRouter.ts';
 
@@ -62,8 +63,25 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`GrowVault server running on http://localhost:${PORT} (${shouldServeStatic ? 'production' : 'dev'})`);
+  const http = await import('node:http');
+  const { privateServerHub } = await import('./src/server/realtime/privateServer.ts');
+  const server = http.createServer(app);
+  privateServerHub.attachWebSocket(server);
+
+  server.listen(PORT, HOST, () => {
+    console.log(`GrowVault server running on http://localhost:${PORT} (${shouldServeStatic ? 'production' : 'dev'}) [WS /ws ready]`);
+    const nets = os.networkInterfaces();
+    const lanAddrs: string[] = [];
+    for (const ifaces of Object.values(nets)) {
+      for (const n of ifaces ?? []) {
+        if (n.family === 'IPv4' && !n.internal) {
+          lanAddrs.push(n.address);
+        }
+      }
+    }
+    if (lanAddrs.length > 0) {
+      console.log(`Open World LAN (Wi-Fi/Hotspot): ${lanAddrs.map((ip) => `http://${ip}:${PORT}`).join(', ')}`);
+    }
   });
 }
 
